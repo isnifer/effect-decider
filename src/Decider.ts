@@ -455,6 +455,9 @@ const lookup = <I extends Tagged, S extends Tagged, O>(
  *
  * **Gotchas**
  *
+ * - When TypeScript says "Property '_' is missing" on a state row, a command
+ *   or event in that row has no handler. Add the missing handler, and use
+ *   `_: ignore` only when the state should ignore it.
  * - Passing `initialState: undefined` or `isTerminal: undefined` is a compile
  *   error; omit the field instead.
  * - A command or event tag that collides with an `Object.prototype` property

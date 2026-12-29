@@ -136,6 +136,8 @@ Every state must appear in both `decide` and `evolve`. Use `State: Decider.ignor
 - In `decide`, any ignored command succeeds with `[]` (typed as `Effect<ReadonlyArray<never>, never>`).
 - In `evolve`, any ignored event returns the same `state` object unchanged.
 
+When TypeScript says "Property '_' is missing" on a state row, a command or event in that row has no handler. Add the missing handler, and use `_: Decider.ignore` only when the state should ignore it.
+
 ## What is checked for you
 
 - **Exhaustive states:** omitting any state variant from `decide` or `evolve` fails to compile.
