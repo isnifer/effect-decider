@@ -61,7 +61,7 @@ const OrderDecider = Decider.make<OrderState, OrderCommand, OrderEvent>()({
           ? Effect.fail(new EmptyOrderCannotClose({ orderId }))
           : Effect.succeed([OrderEvent.OrderClosed({ orderId })]),
     },
-    Closed: { _: Decider.ignore },
+    Closed: Decider.ignore,
   },
   evolve: {
     Empty: {
@@ -74,7 +74,7 @@ const OrderDecider = Decider.make<OrderState, OrderCommand, OrderEvent>()({
       OrderClosed: () => OrderState.Closed(),
       _: Decider.ignore,
     },
-    Closed: { _: Decider.ignore },
+    Closed: Decider.ignore,
   },
 })
 
@@ -144,13 +144,13 @@ describe('Decider.make', () => {
             },
             _: Decider.ignore,
           },
-          Open: { _: Decider.ignore },
-          Closed: { _: Decider.ignore },
+          Open: Decider.ignore,
+          Closed: Decider.ignore,
         },
         evolve: {
-          Empty: { _: Decider.ignore },
-          Open: { _: Decider.ignore },
-          Closed: { _: Decider.ignore },
+          Empty: Decider.ignore,
+          Open: Decider.ignore,
+          Closed: Decider.ignore,
         },
       })
 
@@ -196,10 +196,8 @@ describe('Decider.make', () => {
 
       const ProtoDecider = Decider.make<ProtoState, ProtoCommand, ProtoEvent>()({
         initialState: ProtoState.Idle(),
-        // @ts-expect-error Object.prototype keys like `constructor` clash with Partial<T> next to `_: ignore`; runtime lookup must still skip Object.prototype
-        decide: { Idle: { _: Decider.ignore } },
-        // @ts-expect-error Object.prototype keys like `constructor` clash with Partial<T> next to `_: ignore`; runtime lookup must still skip Object.prototype
-        evolve: { Idle: { _: Decider.ignore } },
+        decide: { Idle: Decider.ignore },
+        evolve: { Idle: Decider.ignore },
       })
 
       const idle = ProtoDecider.initialState
@@ -281,14 +279,14 @@ describe('Decider.make', () => {
               Effect.succeed(name === state.name ? [] : [LabelEvent.Renamed({ name })]),
             Remove: () => Effect.succeed([LabelEvent.Removed()]),
           },
-          Removed: { _: Decider.ignore },
+          Removed: Decider.ignore,
         },
         evolve: {
           Active: {
             Renamed: ({ name }) => LabelState.Active({ name }),
             Removed: () => LabelState.Removed(),
           },
-          Removed: { _: Decider.ignore },
+          Removed: Decider.ignore,
         },
       })
 
@@ -309,16 +307,16 @@ describe('Decider.make', () => {
         initialState: OrderState.Empty(),
         isTerminal: OrderState.$is('Closed'),
         decide: {
-          Empty: { _: Decider.ignore },
-          Open: { _: Decider.ignore },
+          Empty: Decider.ignore,
+          Open: Decider.ignore,
           Closed: {
             OpenOrder: ({ orderId }) => Effect.succeed([OrderEvent.OrderOpened({ orderId })]),
             _: Decider.ignore,
           },
         },
         evolve: {
-          Empty: { _: Decider.ignore },
-          Open: { _: Decider.ignore },
+          Empty: Decider.ignore,
+          Open: Decider.ignore,
           Closed: {
             OrderOpened: ({ orderId }) => OrderState.Open({ orderId, items: [], discount: 0 }),
             _: Decider.ignore,
@@ -347,14 +345,14 @@ describe('Decider.make', () => {
     const WithTerminalOnly = Decider.make<OrderState, OrderCommand, OrderEvent>()({
       isTerminal: state => state._tag === 'Closed',
       decide: {
-        Empty: { _: Decider.ignore },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
       evolve: {
-        Empty: { _: Decider.ignore },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
     })
 

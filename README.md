@@ -129,17 +129,17 @@ type State = Decider.State<typeof Door>
 type Command = Decider.Command<typeof Door>
 ```
 
-## How `_: Decider.ignore` works
+## How `Decider.ignore` works
 
-Every state must appear in both `decide` and `evolve`. Within a state row, every command or event must have a handler unless the row includes `_: Decider.ignore`:
+Every state must appear in both `decide` and `evolve`. Use `State: Decider.ignore` when a state ignores every command or event, and `_: Decider.ignore` inside a row that handles at least one command or event:
 
-- In `decide`, any omitted command in a row with `_: Decider.ignore` succeeds with `[]` (typed as `Effect<ReadonlyArray<never>, never>`).
-- In `evolve`, any omitted event in a row with `_: Decider.ignore` returns the same `state` object unchanged.
+- In `decide`, any ignored command succeeds with `[]` (typed as `Effect<ReadonlyArray<never>, never>`).
+- In `evolve`, any ignored event returns the same `state` object unchanged.
 
 ## What is checked for you
 
 - **Exhaustive states:** omitting any state variant from `decide` or `evolve` fails to compile.
-- **Exhaustive rows:** omitting a command or event from a row without `_: Decider.ignore` fails to compile.
+- **Exhaustive rows:** omitting a command or event from a row without `_: Decider.ignore` fails to compile, as do `{}` and a bare `{ _: Decider.ignore }` with no handlers.
 - **No unknown keys:** misspelled command or event tags fail to compile, including next to `_: Decider.ignore`.
 - **Narrowed handlers:** each handler receives the exact command or event variant and state variant for its cell.
 - **Per-pair `decide` typing:** `decide(command, state)` returns only the emitted events and errors of that `(state, command)` pair, widening across unions and narrowing ignored pairs to `never`.
@@ -152,11 +152,11 @@ Every state must appear in both `decide` and `evolve`. Within a state row, every
 
 ## What TypeScript cannot check
 
-- **New variants under `_: Decider.ignore`:** adding a new command or event later is silently treated as a no-op in rows with `_: Decider.ignore`; rows without it require a handler.
+- **New variants under `Decider.ignore`:** adding a new command or event later is silently treated as a no-op in ignored rows and rows with `_: Decider.ignore`; rows without it require a handler.
 - **Consistency between `decide` and `evolve`:** TypeScript does not check that every event emitted by `decide` is handled by `evolve` in the state where it occurs. Cover transitions with tests.
 - **Unknown tags at run time:** a tag that bypasses the types is treated as a no-op in every row, so decode stored events with `Schema` before folding them.
 - **Non-tagged unions:** `State`, `Command`, and `Event` must be discriminated unions with a `readonly _tag: string` field (such as `Data.TaggedEnum`).
-- **`Object.prototype` tag names next to `_: Decider.ignore`:** a command or event tag that collides with an `Object.prototype` property (such as `toString` or `constructor`) may fail to compile when omitted next to `_: Decider.ignore`.
+- **`Object.prototype` tag names next to `_: Decider.ignore`:** a command or event tag that collides with an `Object.prototype` property (such as `toString` or `constructor`) may fail to compile when omitted in a row with `_: Decider.ignore` (whole-row `Decider.ignore` is unaffected).
 
 ## Compatibility
 

@@ -88,14 +88,14 @@ const Door = Decider.make()({
       Open: ({ by }) => Effect.succeed([Event.Opened({ by })]),
       _: Decider.ignore,
     },
-    Open: { _: Decider.ignore },
+    Open: Decider.ignore,
   },
   evolve: {
     Closed: {
       Opened: ({ by }) => State.Open({ by }),
       _: Decider.ignore,
     },
-    Open: { _: Decider.ignore },
+    Open: Decider.ignore,
   },
 })
 
@@ -174,11 +174,11 @@ Decider.make<State, Command, Event>()({
     Closed: {
       Open: ({ by }) => Effect.succeed([Event.Opened({ by })]),
     },
-    Open: { _: Decider.ignore },
+    Open: Decider.ignore,
   },
   evolve: {
-    Closed: { _: Decider.ignore },
-    Open: { _: Decider.ignore },
+    Closed: Decider.ignore,
+    Open: Decider.ignore,
   },
 })
 `

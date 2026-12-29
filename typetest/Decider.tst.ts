@@ -61,7 +61,7 @@ const OrderDecider = Decider.make<OrderState, OrderCommand, OrderEvent>()({
           ? Effect.fail(new EmptyOrderCannotClose({ orderId: state.orderId }))
           : Effect.succeed([OrderEvent.OrderClosed({ orderId: state.orderId })]),
     },
-    Closed: { _: Decider.ignore },
+    Closed: Decider.ignore,
   },
   evolve: {
     Empty: {
@@ -74,7 +74,7 @@ const OrderDecider = Decider.make<OrderState, OrderCommand, OrderEvent>()({
       OrderClosed: () => OrderState.Closed(),
       _: Decider.ignore,
     },
-    Closed: { _: Decider.ignore },
+    Closed: Decider.ignore,
   },
 })
 
@@ -98,9 +98,9 @@ declare const runAny: <T extends Decider.Any>(
 ) => Decider.State<T>
 
 const emptyEvolve = {
-  Empty: { _: Decider.ignore },
-  Open: { _: Decider.ignore },
-  Closed: { _: Decider.ignore },
+  Empty: Decider.ignore,
+  Open: Decider.ignore,
+  Closed: Decider.ignore,
 } as const
 const noEvents = () => Effect.succeed([])
 
@@ -212,22 +212,22 @@ describe('Decider', () => {
       evolve: emptyEvolve,
       // @ts-expect-error Property 'Closed' is missing
       decide: {
-        Empty: { _: Decider.ignore },
-        Open: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
       },
     })
 
     Decider.make<OrderState, OrderCommand, OrderEvent>()({
       initialState: OrderState.Empty(),
       decide: {
-        Empty: { _: Decider.ignore },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
       // @ts-expect-error Property 'Closed' is missing
       evolve: {
-        Empty: { _: Decider.ignore },
-        Open: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
       },
     })
 
@@ -235,8 +235,8 @@ describe('Decider', () => {
       initialState: OrderState.Empty(),
       evolve: emptyEvolve,
       decide: {
-        Empty: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Closed: Decider.ignore,
         // Missing CloseOrder without `_: ignore`
         // @ts-expect-error Property '_' is missing
         Open: {
@@ -250,13 +250,13 @@ describe('Decider', () => {
     Decider.make<OrderState, OrderCommand, OrderEvent>()({
       initialState: OrderState.Empty(),
       decide: {
-        Empty: { _: Decider.ignore },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
       evolve: {
-        Empty: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Closed: Decider.ignore,
         // Missing OrderClosed without `_: ignore`
         // @ts-expect-error Property '_' is missing
         Open: {
@@ -272,30 +272,32 @@ describe('Decider', () => {
       evolve: emptyEvolve,
       decide: {
         Empty: {
+          OpenOrder: noEvents,
           // @ts-expect-error is not assignable to type 'never'
           OpenOdrer: noEvents,
           _: Decider.ignore,
         },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
     })
 
     Decider.make<OrderState, OrderCommand, OrderEvent>()({
       initialState: OrderState.Empty(),
       decide: {
-        Empty: { _: Decider.ignore },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
       evolve: {
         Empty: {
+          OrderOpened: (_, state) => state,
           // @ts-expect-error is not assignable to type 'never'
           OrderOpned: (_event: never, state: OrderState) => state,
           _: Decider.ignore,
         },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
     })
   })
@@ -310,8 +312,8 @@ describe('Decider', () => {
           OpenOrder: () => Effect.succeed([{ _tag: 'NotAnOrderEvent' as const }]),
           _: Decider.ignore,
         },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
     })
 
@@ -322,10 +324,10 @@ describe('Decider', () => {
 
     Decider.make<ProtoState, ProtoCommand, ProtoEvent>()({
       initialState: ProtoState.A(),
-      evolve: { A: { _: Decider.ignore } },
+      evolve: { A: Decider.ignore },
       decide: {
+        // @ts-expect-error Type 'string' is not assignable to type 'Effect
         A: {
-          // @ts-expect-error Type 'string' is not assignable to type 'Effect
           toString: () => 'x',
           _: Decider.ignore,
         },
@@ -344,17 +346,17 @@ describe('Decider', () => {
       evolve: emptyEvolve,
       decide: {
         Empty: {
-          // @ts-expect-error Type 'PricingService' is not assignable to type 'never'
-          // @effect-diagnostics-next-line missingEffectContext:off
           OpenOrder: ({ orderId }) =>
+            // @ts-expect-error Type 'PricingService' is not assignable to type 'never'
+            // @effect-diagnostics-next-line missingEffectContext:off
             Effect.gen(function* () {
               yield* PricingService
               return [OrderEvent.OrderOpened({ orderId })]
             }),
           _: Decider.ignore,
         },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
     })
   })
@@ -389,14 +391,14 @@ describe('Decider', () => {
               : Effect.succeed([LabelEvent.Renamed({ name })]),
           Remove: () => Effect.succeed([LabelEvent.Removed()]),
         },
-        Removed: { _: Decider.ignore },
+        Removed: Decider.ignore,
       },
       evolve: {
         Active: {
           Renamed: ({ name }) => LabelState.Active({ name }),
           Removed: () => LabelState.Removed(),
         },
-        Removed: { _: Decider.ignore },
+        Removed: Decider.ignore,
       },
     })
 
@@ -421,8 +423,8 @@ describe('Decider', () => {
     // @ts-expect-error Types of property 'initialState' are incompatible
     Decider.make<LabelState, LabelCommand, LabelEvent>()({
       initialState: undefined,
-      decide: { Active: { _: Decider.ignore }, Removed: { _: Decider.ignore } },
-      evolve: { Active: { _: Decider.ignore }, Removed: { _: Decider.ignore } },
+      decide: { Active: Decider.ignore, Removed: Decider.ignore },
+      evolve: { Active: Decider.ignore, Removed: Decider.ignore },
     })
   })
 
@@ -440,8 +442,8 @@ describe('Decider', () => {
           ApplyDiscount: ({ orderId }) => Effect.fail(new OrderNotOpen({ orderId })),
           _: Decider.ignore,
         },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
       evolve: emptyEvolve,
     })
@@ -464,8 +466,8 @@ describe('Decider', () => {
           ApplyDiscount: ({ orderId }) => Effect.fail(new OrderNotOpen({ orderId })),
           _: Decider.ignore,
         },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
       evolve: emptyEvolve,
     })
@@ -483,9 +485,9 @@ describe('Decider', () => {
     Decider.make<OrderState, OrderCommand, OrderEvent>()({
       isTerminal: undefined,
       decide: {
-        Empty: { _: Decider.ignore },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
       evolve: emptyEvolve,
     })
@@ -496,9 +498,9 @@ describe('Decider', () => {
       // @ts-expect-error Types of parameters 'state' and 'state' are incompatible
       isTerminal: onlyClosed,
       decide: {
-        Empty: { _: Decider.ignore },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
       evolve: emptyEvolve,
     })
@@ -507,9 +509,9 @@ describe('Decider', () => {
       // @ts-expect-error Type 'string' is not assignable to type 'boolean'
       isTerminal: state => state._tag,
       decide: {
-        Empty: { _: Decider.ignore },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
       evolve: emptyEvolve,
     })
@@ -520,9 +522,9 @@ describe('Decider', () => {
       initialState: OrderState.Empty(),
       isTerminal: isPlainTerminal,
       decide: {
-        Empty: { _: Decider.ignore },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
       evolve: emptyEvolve,
     })
@@ -531,9 +533,9 @@ describe('Decider', () => {
     const PlainWithoutInitial = Decider.make<OrderState, OrderCommand, OrderEvent>()({
       isTerminal: isPlainTerminal,
       decide: {
-        Empty: { _: Decider.ignore },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
       evolve: emptyEvolve,
     })
@@ -543,9 +545,9 @@ describe('Decider', () => {
       initialState: OrderState.Empty(),
       isTerminal: state => state._tag === 'Open' && state.items.length > 0,
       decide: {
-        Empty: { _: Decider.ignore },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
       evolve: emptyEvolve,
     })
@@ -554,9 +556,9 @@ describe('Decider', () => {
     const InlineNonGuardWithoutInitial = Decider.make<OrderState, OrderCommand, OrderEvent>()({
       isTerminal: state => state._tag === 'Open' && state.items.length > 0,
       decide: {
-        Empty: { _: Decider.ignore },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
       evolve: emptyEvolve,
     })
@@ -613,17 +615,17 @@ describe('Decider', () => {
     type OtherEvent = Data.TaggedEnum<{ Pong: {} }>
 
     const NoInitial = Decider.make<OtherState, OtherCommand, OtherEvent>()({
-      decide: { Idle: { _: Decider.ignore } },
-      evolve: { Idle: { _: Decider.ignore } },
+      decide: { Idle: Decider.ignore },
+      evolve: { Idle: Decider.ignore },
     })
 
     const WithTerminal = Decider.make<OrderState, OrderCommand, OrderEvent>()({
       initialState: OrderState.Empty(),
       isTerminal: OrderState.$is('Closed'),
       decide: {
-        Empty: { _: Decider.ignore },
-        Open: { _: Decider.ignore },
-        Closed: { _: Decider.ignore },
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
       },
       evolve: emptyEvolve,
     })
@@ -658,5 +660,76 @@ describe('Decider', () => {
 
     // @ts-expect-error Argument of type '{ readonly _tag: "Ping"; }' is not assignable
     runAny(OrderDecider, OrderDecider.initialState, OtherCommand.Ping())
+  })
+
+  it('supports whole-row Decider.ignore and rejects bare { _: Decider.ignore } and empty {} rows', () => {
+    expect<Decider.Error<typeof OrderDecider, 'Closed', 'ApplyDiscount'>>().type.toBe<never>()
+    expect<Decider.Event<typeof OrderDecider, 'Closed', 'OpenOrder'>>().type.toBe<never>()
+
+    Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      initialState: OrderState.Empty(),
+      evolve: emptyEvolve,
+      decide: {
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        // @ts-expect-error is not assignable to type 'Row<
+        Closed: { _: Decider.ignore },
+      },
+    })
+
+    Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      initialState: OrderState.Empty(),
+      decide: {
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        Closed: Decider.ignore,
+      },
+      evolve: {
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        // @ts-expect-error is not assignable to type 'Row<
+        Closed: { _: Decider.ignore },
+      },
+    })
+
+    Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      initialState: OrderState.Empty(),
+      evolve: emptyEvolve,
+      decide: {
+        Empty: Decider.ignore,
+        Open: Decider.ignore,
+        // @ts-expect-error is not assignable to type 'Row<
+        Closed: {},
+      },
+    })
+
+    type ProtoState = Data.TaggedEnum<{ Idle: {} }>
+    const ProtoState = Data.taggedEnum<ProtoState>()
+    type ProtoCommand = Data.TaggedEnum<{
+      toString: {}
+      valueOf: {}
+      constructor: {}
+    }>
+    const ProtoCommand = Data.taggedEnum<ProtoCommand>()
+    type ProtoEvent = Data.TaggedEnum<{
+      toString: {}
+      valueOf: {}
+      constructor: {}
+    }>
+
+    const ProtoDecider = Decider.make<ProtoState, ProtoCommand, ProtoEvent>()({
+      initialState: ProtoState.Idle(),
+      decide: { Idle: Decider.ignore },
+      evolve: { Idle: Decider.ignore },
+    })
+
+    expect(ProtoDecider.decide(ProtoCommand.toString(), ProtoDecider.initialState)).type.toBe<
+      Effect.Effect<ReadonlyArray<never>>
+    >()
+    expect(ProtoDecider.decide(ProtoCommand.valueOf(), ProtoDecider.initialState)).type.toBe<
+      Effect.Effect<ReadonlyArray<never>>
+    >()
+    expect<Decider.Error<typeof ProtoDecider, 'Idle', 'toString'>>().type.toBe<never>()
+    expect<Decider.Event<typeof ProtoDecider, 'Idle', 'toString'>>().type.toBe<never>()
   })
 })

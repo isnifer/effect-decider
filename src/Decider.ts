@@ -16,20 +16,22 @@ import * as Effect from 'effect/Effect'
 import type * as Types from 'effect/Types'
 
 /**
- * Marker placed under `_` in a state row to leave every unlisted command or
- * event as a no-op.
+ * Marker used either as an entire state row (`Closed: Decider.ignore`) or
+ * under `_` alongside at least one handler to leave unlisted commands or
+ * events as no-ops.
  *
  * **When to use**
  *
- * Use as the `_` property of a `decide` or `evolve` state row when only a
- * subset of commands or events applies to that state and the rest should emit
- * no events (`decide`) or return the state unchanged (`evolve`).
+ * Use `State: ignore` when a state ignores every command or event, and
+ * `_: ignore` inside a state row that handles only a subset of commands or
+ * events so the rest emit no events (`decide`) or return the state unchanged
+ * (`evolve`).
  *
  * **Gotchas**
  *
- * When a new command or event is added later, rows that carry `_: ignore`
- * silently treat it as a no-op; omit `_: ignore` on active rows where every
- * new variant must be handled.
+ * When a new command or event is added later, ignored rows and rows that carry
+ * `_: ignore` silently treat it as a no-op; omit `_: ignore` on active rows
+ * where every new variant must be handled.
  *
  * @see {@link make} – builds a `Decider` from state-keyed tables
  *
@@ -63,14 +65,18 @@ export type Ignore = typeof ignore
  */
 export type Tagged = { readonly _tag: string }
 
-type Row<T> = T | (Partial<T> & { readonly _: Ignore })
+type AtLeastOne<T> = {
+  [K in keyof T]: Pick<T, K> & Partial<T>
+}[keyof T]
+
+type Row<T> = Ignore | T | (AtLeastOne<T> & { readonly _: Ignore })
 
 type NoExtraKeys<Table, StateTag extends string, InputTag extends string> = Readonly<
   Record<Exclude<keyof Table, StateTag>, never>
 > & {
-  readonly [SK in Extract<keyof Table, StateTag>]: Readonly<
-    Record<Exclude<keyof Table[SK], InputTag | '_'>, never>
-  >
+  readonly [SK in Extract<keyof Table, StateTag>]: Table[SK] extends Ignore
+    ? Ignore
+    : Readonly<Record<Exclude<keyof Table[SK], InputTag | '_'>, never>>
 }
 
 /**
@@ -83,8 +89,8 @@ type NoExtraKeys<Table, StateTag extends string, InputTag extends string> = Read
  * **Details**
  *
  * Every state tag in `S` must be present. Each state row must either list
- * every command tag in `C` or include `_: ignore` to treat omitted commands as
- * no-ops returning `[]`.
+ * every command tag in `C`, list at least one command alongside `_: ignore`,
+ * or be `ignore` itself to treat every command as a no-op returning `[]`.
  *
  * @see {@link make}
  * @see {@link EvolveTable}
@@ -111,8 +117,8 @@ export type DecideTable<S extends Tagged, C extends Tagged, E extends Tagged> = 
  * **Details**
  *
  * Every state tag in `S` must be present. Each state row must either list
- * every event tag in `E` or include `_: ignore` to return the same `state`
- * object unchanged for omitted events.
+ * every event tag in `E`, list at least one event alongside `_: ignore`, or be
+ * `ignore` itself to return the same `state` object unchanged for every event.
  *
  * @see {@link make}
  * @see {@link DecideTable}
@@ -132,9 +138,11 @@ export type EvolveTable<S extends Tagged, E extends Tagged> = {
 type Outcome<D, StateTag, CommandTag> = StateTag extends string
   ? CommandTag extends string
     ? D extends Readonly<Record<StateTag, infer StateRow>>
-      ? StateRow extends Readonly<Record<CommandTag, (...args: never) => infer R>>
-        ? R
-        : never
+      ? StateRow extends Ignore
+        ? never
+        : StateRow extends Readonly<Record<CommandTag, (...args: never) => infer R>>
+          ? R
+          : never
       : never
     : never
   : never
@@ -303,11 +311,11 @@ export type Event<
  *   initialState: State.Empty(),
  *   decide: {
  *     Empty: { Open: ({ id }) => Effect.succeed([Event.Opened({ id })]) },
- *     Open: { _: Decider.ignore },
+ *     Open: Decider.ignore,
  *   },
  *   evolve: {
  *     Empty: { Opened: ({ id }) => State.Open({ id }) },
- *     Open: { _: Decider.ignore },
+ *     Open: Decider.ignore,
  *   },
  * })
  * ```
@@ -390,7 +398,10 @@ export interface InitializedDecider<
 
 type Handler<I, S, O> = (input: I, state: S) => O
 type HandlerTable<I, S, O> = Readonly<
-  Record<string, Readonly<Record<string, Handler<I, S, O> | Ignore | undefined>>>
+  Record<
+    string,
+    Readonly<Record<string, Handler<I, S, O> | Ignore | undefined>> | Ignore | undefined
+  >
 >
 
 const lookup = <I extends Tagged, S extends Tagged, O>(
@@ -405,7 +416,7 @@ const lookup = <I extends Tagged, S extends Tagged, O>(
     return undefined
   }
   const row = rows[state._tag]
-  if (row === undefined || !Object.hasOwn(row, input._tag)) {
+  if (typeof row !== 'object' || !Object.hasOwn(row, input._tag)) {
     return undefined
   }
 
@@ -429,8 +440,8 @@ const lookup = <I extends Tagged, S extends Tagged, O>(
  * **Details**
  *
  * - Every variant of `S` must be present in both `decide` and `evolve`.
- * - Each state row must list every command (or event) unless it carries
- *   `_: ignore`.
+ * - Each state row must either list every command (or event), list at least one
+ *   handler alongside `_: ignore`, or be `ignore` itself.
  * - Unknown state, command, or event keys fail to compile at the definition,
  *   including next to `_: ignore`.
  * - When `initialState` is provided, the returned object includes
@@ -447,8 +458,8 @@ const lookup = <I extends Tagged, S extends Tagged, O>(
  * - Passing `initialState: undefined` or `isTerminal: undefined` is a compile
  *   error; omit the field instead.
  * - A command or event tag that collides with an `Object.prototype` property
- *   (such as `toString` or `constructor`) may fail to compile when omitted
- *   next to `_: ignore`.
+ *   (such as `toString` or `constructor`) may fail to compile when omitted in
+ *   a row that uses `_: ignore` (whole-row `ignore` is unaffected).
  * - TypeScript does not check that every event emitted by `decide` is handled
  *   by `evolve` in the state where it can occur.
  *
@@ -496,7 +507,7 @@ const lookup = <I extends Tagged, S extends Tagged, O>(
  *       Incremented: (_, { count }) => State.Open({ count: count + 1 }),
  *       Closed: () => State.Closed(),
  *     },
- *     Closed: { _: Decider.ignore },
+ *     Closed: Decider.ignore,
  *   },
  * })
  * ```
