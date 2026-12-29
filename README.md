@@ -151,7 +151,7 @@ Every state must appear in both `decide` and `evolve`. Within a state row, every
 
 - **Effect:** `>=4.2.2 <5.0.0` (peer dependency, tested with `effect` 4.2.2)
 - **TypeScript:** `>=5.7`, tested with 5.7 and 7.1
-- **Node.js:** `>=22.19.0` (ESM)
+- **Node.js:** `>=22.19.0` (ESM), tested on the LTS lines 22, 24 and 26
 
 ## License
 
