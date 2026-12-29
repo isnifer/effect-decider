@@ -8,7 +8,7 @@ Typed `decide` and `evolve` state-transition tables for Effect, with per-pair er
 
 ## Why
 
-A decider separates `decide` (command + state -> events) from `evolve` (state + event -> next state).
+A decider separates `decide` (command + state -> events) from `evolve` (state + event -> next state). The pattern was described by Jérémie Chassaing in [Functional Event Sourcing Decider](https://thinkbeforecoding.com/post/2021/12/17/functional-event-sourcing-decider). In `effect-decider`, `decide` returns an `Effect` so refusals are typed errors, and both functions are written as state-keyed tables.
 
 - **Exhaustive transitions:** every state and every command or event is checked at compile time.
 - **Narrowed handlers:** each cell receives the exact state and command or event variant without type annotations.
