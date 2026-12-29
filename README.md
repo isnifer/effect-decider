@@ -1,6 +1,20 @@
 # effect-decider
 
-Typed `decide` / `evolve` state-transition tables for Effect. Define every state transition in one table per function, let TypeScript narrow each handler's command, event and state automatically, and keep `decide(command, state)` typed with only the errors and events of that pair.
+Typed `decide` and `evolve` state-transition tables for Effect, with per-pair error and event inference.
+
+[![npm version](https://img.shields.io/npm/v/effect-decider)](https://www.npmjs.com/package/effect-decider)
+[![CI](https://github.com/isnifer/effect-decider/actions/workflows/check.yml/badge.svg)](https://github.com/isnifer/effect-decider/actions/workflows/check.yml)
+[![license](https://img.shields.io/npm/l/effect-decider)](./LICENSE)
+
+## Why
+
+A decider separates `decide` (command + state -> events) from `evolve` (state + event -> next state).
+
+- **Exhaustive transitions:** every state and every command or event is checked at compile time.
+- **Narrowed handlers:** each cell receives the exact state and command or event variant without type annotations.
+- **Per-pair return types:** `decide(command, state)` carries only the errors and events of that pair, not the union of the whole aggregate.
+
+The library stores nothing: saving events and loading state is up to the caller.
 
 ## Install
 
@@ -8,126 +22,134 @@ Typed `decide` / `evolve` state-transition tables for Effect. Define every state
 npm install effect-decider effect
 ```
 
-## Example
+## Quick start
+
+Define the states, commands, events, and domain error as tagged unions. Each variant carries a `_tag` so TypeScript can narrow every handler.
 
 ```ts
 import * as Data from 'effect/Data'
+
+class WrongPin extends Data.TaggedError('WrongPin')<{}> {}
+
+type DoorState = Data.TaggedEnum<{
+  Open: Record<never, never>
+  Locked: { readonly pin: string }
+}>
+const DoorState = Data.taggedEnum<DoorState>()
+
+type DoorCommand = Data.TaggedEnum<{
+  Lock: { readonly pin: string }
+  Unlock: { readonly pin: string }
+}>
+const DoorCommand = Data.taggedEnum<DoorCommand>()
+
+type DoorEvent = Data.TaggedEnum<{
+  DoorLocked: { readonly pin: string }
+  DoorUnlocked: Record<never, never>
+}>
+const DoorEvent = Data.taggedEnum<DoorEvent>()
+```
+
+Build the decider with `decide` and `evolve` tables keyed by state tag. Each handler receives the narrowed command (or event) and state for its cell without parameter annotations.
+
+```ts
 import * as Effect from 'effect/Effect'
 import { Decider } from 'effect-decider'
 
-class OrderNotOpen extends Data.TaggedError('OrderNotOpen')<{ readonly orderId: string }> {}
-class DiscountLimitExceeded extends Data.TaggedError('DiscountLimitExceeded')<{
-  readonly percent: number
-}> {}
-
-type OrderCommand = Data.TaggedEnum<{
-  OpenOrder: { readonly orderId: string }
-  AddItem: { readonly sku: string }
-  ApplyDiscount: { readonly orderId: string; readonly percent: number }
-  CloseOrder: Record<never, never>
-}>
-const OrderCommand = Data.taggedEnum<OrderCommand>()
-
-type OrderEvent = Data.TaggedEnum<{
-  OrderOpened: { readonly orderId: string }
-  ItemAdded: { readonly sku: string }
-  DiscountApplied: { readonly percent: number }
-  OrderClosed: { readonly orderId: string }
-}>
-const OrderEvent = Data.taggedEnum<OrderEvent>()
-
-type OrderState = Data.TaggedEnum<{
-  Empty: Record<never, never>
-  Open: {
-    readonly orderId: string
-    readonly items: ReadonlyArray<string>
-    readonly discount: number
-  }
-  Closed: Record<never, never>
-}>
-const OrderState = Data.taggedEnum<OrderState>()
-
-const OrderDecider = Decider.make<OrderState, OrderCommand, OrderEvent>()({
-  initialState: OrderState.Empty(),
+const Door = Decider.make<DoorState, DoorCommand, DoorEvent>()({
+  initialState: DoorState.Open(),
   decide: {
-    Empty: {
-      OpenOrder: ({ orderId }) => Effect.succeed([OrderEvent.OrderOpened({ orderId })]),
-      ApplyDiscount: ({ orderId }) => Effect.fail(new OrderNotOpen({ orderId })),
+    Open: {
+      Lock: ({ pin }) => Effect.succeed([DoorEvent.DoorLocked({ pin })]),
       _: Decider.ignore,
     },
-    Open: {
-      OpenOrder: () => Effect.succeed([]),
-      AddItem: ({ sku }, state) =>
-        Effect.succeed(state.items.includes(sku) ? [] : [OrderEvent.ItemAdded({ sku })]),
-      ApplyDiscount: ({ percent }) =>
-        percent > 50
-          ? Effect.fail(new DiscountLimitExceeded({ percent }))
-          : Effect.succeed([OrderEvent.DiscountApplied({ percent })]),
-      CloseOrder: (_, { orderId }) => Effect.succeed([OrderEvent.OrderClosed({ orderId })]),
+
+    Locked: {
+      Unlock: (command, state) =>
+        command.pin === state.pin
+          ? Effect.succeed([DoorEvent.DoorUnlocked()])
+          : Effect.fail(new WrongPin()),
+      _: Decider.ignore,
     },
-    Closed: { _: Decider.ignore },
   },
+
   evolve: {
-    Empty: {
-      OrderOpened: ({ orderId }) => OrderState.Open({ orderId, items: [], discount: 0 }),
-      _: Decider.ignore,
-    },
     Open: {
-      ItemAdded: ({ sku }, state) => OrderState.Open({ ...state, items: [...state.items, sku] }),
-      DiscountApplied: ({ percent }, state) => OrderState.Open({ ...state, discount: percent }),
-      OrderClosed: () => OrderState.Closed(),
+      DoorLocked: ({ pin }) => DoorState.Locked({ pin }),
       _: Decider.ignore,
     },
-    Closed: { _: Decider.ignore },
+
+    Locked: {
+      DoorUnlocked: () => DoorState.Open(),
+      _: Decider.ignore,
+    },
   },
 })
+```
 
-// Effect<ReadonlyArray<OrderEvent & { _tag: 'OrderOpened' }>, never>
-const opened = OrderDecider.decide(
-  OrderCommand.OpenOrder({ orderId: 'o1' }),
-  OrderDecider.initialState,
+Call `decide` with a command and current state, then fold the returned events with `reduce(Door.evolve, state)`.
+
+```ts
+const lockEvents = Effect.runSync(
+  Door.decide(DoorCommand.Lock({ pin: '1234' }), Door.initialState),
 )
+const locked = lockEvents.reduce(Door.evolve, Door.initialState)
+// { pin: '1234', _tag: 'Locked' }
 
-// Effect<ReadonlyArray<OrderEvent & { _tag: 'DiscountApplied' }>, OrderNotOpen | DiscountLimitExceeded>
-declare const anyState: OrderState
-const discounted = OrderDecider.decide(
-  OrderCommand.ApplyDiscount({ orderId: 'o1', percent: 20 }),
-  anyState,
+const denied = Effect.runSync(
+  Effect.result(Door.decide(DoorCommand.Unlock({ pin: '0000' }), locked)),
 )
+// { _id: 'Result', _tag: 'Failure', failure: { _tag: 'WrongPin' } }
 
-// Named pair types
-type OpenDiscountError = Decider.Error<typeof OrderDecider, 'Open', 'ApplyDiscount'>
-type OpenDiscountEvent = Decider.Event<typeof OrderDecider, 'Open', 'ApplyDiscount'>
+const unlockEvents = Effect.runSync(
+  Door.decide(DoorCommand.Unlock({ pin: '1234' }), locked),
+)
+const unlocked = unlockEvents.reduce(Door.evolve, locked)
+// { _tag: 'Open' }
+```
+
+`decide` narrows its error and event types to the `(state, command)` pair you pass in. Use `Decider.Error` (and `Decider.Event` for emitted events) to read those types from the decider: `Unlock` can fail with `WrongPin` in `Locked`, and `never` in `Open`.
+
+```ts
+// WrongPin
+type LockedUnlockError = Decider.Error<typeof Door, 'Locked', 'Unlock'>
+
+// never
+type OpenUnlockError = Decider.Error<typeof Door, 'Open', 'Unlock'>
 ```
 
 ## How `_: Decider.ignore` works
 
-Every state must appear in both `decide` and `evolve`. Within a state row, every command (or event) must have a handler unless the row includes `_: Decider.ignore`:
+Every state must appear in both `decide` and `evolve`. Within a state row, every command or event must have a handler unless the row includes `_: Decider.ignore`:
 
-- In `decide`, any command not listed in a row with `_: Decider.ignore` succeeds with `[]` (typed as `Effect<ReadonlyArray<never>, never>`).
-- In `evolve`, any event not listed in a row with `_: Decider.ignore` returns the same `state` object unchanged.
+- In `decide`, any omitted command in a row with `_: Decider.ignore` succeeds with `[]` (typed as `Effect<ReadonlyArray<never>, never>`).
+- In `evolve`, any omitted event in a row with `_: Decider.ignore` returns the same `state` object unchanged.
 
-## What the types guarantee
+## What is checked for you
 
-- **Exhaustive states:** omitting any state variant from `decide` or `evolve` fails to compile at the definition.
-- **Exhaustive rows:** omitting a command or event from a row without `_: Decider.ignore` fails to compile at the definition.
-- **No unknown keys:** misspelled command or event tags next to `_: Decider.ignore` fail to compile at the definition.
-- **Narrowed handlers:** each handler receives the exact command/event variant and state variant for its cell without parameter annotations.
-- **Per-pair `decide` typing:** `decide(command, state)` returns only the emitted event types and error types of that `(state, command)` handler (or their union when `state` or `command` is a wider union, and `never` for ignored pairs). `Decider.Error` and `Decider.Event` read those types from the decider's `handlers` property, so they continue to work even when a decider is spread into a larger object (such as `{ ...decider, isTerminal }`).
-- **Valid emitted events:** a handler that returns an event outside `Event` fails to compile.
-- **Optional `initialState` and lazy `decide`:** when `initialState` is provided it keeps its specific variant type; when omitted, the returned decider has no `initialState` property at runtime or in its type (passing `initialState: undefined` is a compile error). `decide` wraps dispatch in `Effect.suspend` so synchronous throws become Effect defects.
+- **Exhaustive states:** omitting any state variant from `decide` or `evolve` fails to compile.
+- **Exhaustive rows:** omitting a command or event from a row without `_: Decider.ignore` fails to compile.
+- **No unknown keys:** misspelled command or event tags fail to compile, including next to `_: Decider.ignore`.
+- **Narrowed handlers:** each handler receives the exact command or event variant and state variant for its cell.
+- **Per-pair `decide` typing:** `decide(command, state)` returns only the emitted events and errors of that `(state, command)` pair, widening across unions and narrowing ignored pairs to `never`.
+- **Survives object spread:** `Decider.Error` and `Decider.Event` read from `handlers`, so they still work after `{ ...decider, isTerminal }`.
+- **Valid emitted events:** returning an event outside `Event` fails to compile.
+- **Pure handlers (`R = never`):** `decide` handlers cannot require Effect services, so load data first and pass it in the command.
+- **Optional `initialState`:** when provided, `initialState` keeps its narrow variant type; when omitted, the decider has no `initialState` property and passing `undefined` fails to compile.
+- **Lazy `decide`:** `decide` wraps dispatch in `Effect.suspend`, so synchronous throws become Effect defects instead of throwing at the call site.
 
-## What the types do not guarantee
+## What TypeScript cannot check
 
-- **Intentional omissions under `_: Decider.ignore`:** if you add a new command or event later, rows that carry `_: Decider.ignore` will silently treat it as a no-op; rows without `_: Decider.ignore` will require a handler.
-- **Event/state consistency between `decide` and `evolve`:** TypeScript does not check that every event emitted by `decide` is handled by `evolve` in the state where it can occur; cover state transitions with tests.
-- **Non-tagged unions:** `State`, `Command` and `Event` must be discriminated unions with a `readonly _tag: string` field (such as `Data.TaggedEnum`).
-- **`Object.prototype` tag names next to `_: Decider.ignore`:** a command or event tag that collides with an `Object.prototype` property (such as `toString` or `constructor`) may fail to compile when omitted next to `_: Decider.ignore`, because plain object literals inherit those properties in TypeScript's type system.
+- **New variants under `_: Decider.ignore`:** adding a new command or event later is silently treated as a no-op in rows with `_: Decider.ignore`; rows without it require a handler.
+- **Consistency between `decide` and `evolve`:** TypeScript does not check that every event emitted by `decide` is handled by `evolve` in the state where it occurs. Cover transitions with tests.
+- **Unknown tags at run time:** a tag that bypasses the types is treated as a no-op in every row, so decode stored events with `Schema` before folding them.
+- **Non-tagged unions:** `State`, `Command`, and `Event` must be discriminated unions with a `readonly _tag: string` field (such as `Data.TaggedEnum`).
+- **`Object.prototype` tag names next to `_: Decider.ignore`:** a command or event tag that collides with an `Object.prototype` property (such as `toString` or `constructor`) may fail to compile when omitted next to `_: Decider.ignore`.
 
 ## Compatibility
 
 - **Effect:** `>=4.2.2 <5.0.0` (peer dependency, tested with `effect` 4.2.2)
-- **TypeScript:** tested with TypeScript 7.1
+- **TypeScript:** `>=5.7`, tested with 5.7 and 7.1
 - **Node.js:** `>=22.19.0` (ESM)
 
 ## License

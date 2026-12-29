@@ -19,11 +19,8 @@ try {
   Fs.symlinkSync(Path.join(root, 'node_modules'), Path.join(tempDir, 'node_modules'), 'dir')
   Fs.writeFileSync(Path.join(tempDir, 'package.json'), JSON.stringify({ type: 'module' }))
 
-  const files = blocks.map((code, index) => {
-    const fileName = `block-${index}.ts`
-    Fs.writeFileSync(Path.join(tempDir, fileName), code)
-    return fileName
-  })
+  const fileName = 'readme.ts'
+  Fs.writeFileSync(Path.join(tempDir, fileName), blocks.join('\n\n'))
 
   const tsconfig = {
     compilerOptions: {
@@ -44,7 +41,7 @@ try {
         'effect-decider/Decider': [Path.join(root, 'src', 'Decider.ts')],
       },
     },
-    files,
+    files: [fileName],
   }
 
   const tsconfigPath = Path.join(tempDir, 'tsconfig.json')
