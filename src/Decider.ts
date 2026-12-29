@@ -275,7 +275,10 @@ export type Event<
  *
  * **When to use**
  *
- * Use as the model type for values returned by {@link make}.
+ * Use as the model type for values returned by {@link make}. Generic helpers
+ * that call `decide` should take `D` as a type parameter so that error types
+ * survive; use {@link Any} to constrain helpers that only read types from a
+ * decider.
  *
  * **Example** (Defining and running a decider)
  *
@@ -320,7 +323,7 @@ export interface Decider<
   S extends Tagged,
   C extends Tagged,
   E extends Tagged,
-  D extends DecideTable<S, C, E> = DecideTable<S, C, E>,
+  D extends DecideTable<S, C, E>,
 > {
   /**
    * Internal type-level carrier for the `decide` table so {@link Error} and
@@ -376,7 +379,7 @@ export interface InitializedDecider<
   S extends Tagged,
   C extends Tagged,
   E extends Tagged,
-  D extends DecideTable<S, C, E> = DecideTable<S, C, E>,
+  D extends DecideTable<S, C, E>,
   I extends S = S,
 > extends Decider<S, C, E, D> {
   /**

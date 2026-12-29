@@ -87,8 +87,9 @@ declare const inspectDecider: <
   S extends Decider.Tagged,
   C extends Decider.Tagged,
   E extends Decider.Tagged,
+  D extends Decider.DecideTable<S, C, E>,
 >(
-  decider: Decider.Decider<S, C, E>,
+  decider: Decider.Decider<S, C, E, D>,
 ) => { readonly s: S; readonly c: C; readonly e: E }
 declare const runAny: <T extends Decider.Any>(
   decider: T,
@@ -562,15 +563,40 @@ describe('Decider', () => {
     expect(InlineNonGuardWithoutInitial.isTerminal).type.toBe<(state: OrderState) => boolean>()
   })
 
-  it('defaults Decider D parameter so concrete deciders are assignable and infer S, C, E', () => {
-    const asDecider: Decider.Decider<OrderState, OrderCommand, OrderEvent> = OrderDecider
-    const asInitialized: Decider.InitializedDecider<OrderState, OrderCommand, OrderEvent> =
-      OrderDecider
+  it('requires D on Decider and InitializedDecider and preserves errors in generic helpers', () => {
+    expect<
+      // @ts-expect-error Generic type 'Decider<S, C, E, D>' requires 4 type argument(s)
+      (d: Decider.Decider<OrderState, OrderCommand, OrderEvent>) => void
+    >().type.toBeAssignableTo<unknown>()
+    expect<
+      // @ts-expect-error Generic type 'InitializedDecider<S, C, E, D, I>' requires between 4 and 5 type arguments
+      (d: Decider.InitializedDecider<OrderState, OrderCommand, OrderEvent>) => void
+    >().type.toBeAssignableTo<unknown>()
 
-    expect(asDecider).type.toBeAssignableTo<Decider.Decider<OrderState, OrderCommand, OrderEvent>>()
-    expect(asInitialized).type.toBeAssignableTo<
-      Decider.Decider<OrderState, OrderCommand, OrderEvent>
-    >()
+    const runStep = <
+      S extends Decider.Tagged,
+      C extends Decider.Tagged,
+      E extends Decider.Tagged,
+      D extends Decider.DecideTable<S, C, E>,
+      K extends C,
+      SS extends S,
+    >(
+      decider: Decider.Decider<S, C, E, D>,
+      command: K,
+      state: SS,
+    ) => Effect.map(decider.decide(command, state), events => events.reduce(decider.evolve, state))
+
+    expect(
+      runStep(OrderDecider, OrderCommand.ApplyDiscount({ orderId: 'o1', percent: 10 }), emptyState),
+    ).type.toBe<Effect.Effect<OrderState, OrderNotOpen>>()
+
+    expect(
+      runStep(OrderDecider, OrderCommand.ApplyDiscount({ orderId: 'o1', percent: 10 }), openState),
+    ).type.toBe<Effect.Effect<OrderState, DiscountLimitExceeded>>()
+
+    expect(
+      runStep(OrderDecider, OrderCommand.OpenOrder({ orderId: 'o1' }), OrderDecider.initialState),
+    ).type.toBe<Effect.Effect<OrderState>>()
 
     const inferred = inspectDecider(OrderDecider)
     expect(inferred).type.toBe<{
