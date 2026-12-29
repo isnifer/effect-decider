@@ -1,0 +1,202 @@
+import { execFileSync } from 'node:child_process'
+import * as Fs from 'node:fs'
+import * as Os from 'node:os'
+import * as Path from 'node:path'
+
+const root = Path.resolve(import.meta.dirname, '..')
+const distIndex = Path.join(root, 'dist', 'index.js')
+
+if (!Fs.existsSync(distIndex)) {
+  console.error('dist/index.js is missing; run `npm run build` first.')
+  process.exit(1)
+}
+
+const pkg = JSON.parse(Fs.readFileSync(Path.join(root, 'package.json'), 'utf8'))
+const effectVersion = pkg.devDependencies.effect
+const publintBin = Path.join(root, 'node_modules', '.bin', 'publint')
+const tscBin = Path.join(root, 'node_modules', '.bin', 'tsc')
+
+execFileSync(publintBin, ['--strict'], { cwd: root, stdio: 'inherit' })
+
+const tempDir = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'effect-decider-pkg-'))
+
+try {
+  const packOutput = execFileSync('npm', ['pack', '--pack-destination', tempDir, '--json'], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+  const packInfo = JSON.parse(packOutput)
+  const tarballPath = Path.join(tempDir, packInfo[0].filename)
+
+  const consumerDir = Path.join(tempDir, 'consumer')
+  Fs.mkdirSync(consumerDir)
+
+  Fs.writeFileSync(
+    Path.join(consumerDir, 'package.json'),
+    JSON.stringify(
+      {
+        name: 'effect-decider-consumer',
+        private: true,
+        type: 'module',
+      },
+      null,
+      2,
+    ),
+  )
+
+  execFileSync(
+    'npm',
+    [
+      'install',
+      '--no-audit',
+      '--no-fund',
+      '--prefer-offline',
+      tarballPath,
+      `effect@${effectVersion}`,
+    ],
+    {
+      cwd: consumerDir,
+      stdio: 'inherit',
+    },
+  )
+
+  const runtimeScript = `import assert from 'node:assert/strict'
+import * as Data from 'effect/Data'
+import * as Effect from 'effect/Effect'
+import { Decider } from 'effect-decider'
+import * as DirectDecider from 'effect-decider/Decider'
+
+assert.equal(Decider.make, DirectDecider.make)
+assert.equal(Decider.ignore, DirectDecider.ignore)
+
+const State = Data.taggedEnum()
+const Command = Data.taggedEnum()
+const Event = Data.taggedEnum()
+
+const Door = Decider.make()({
+  initialState: State.Closed(),
+  decide: {
+    Closed: {
+      Open: ({ by }) => Effect.succeed([Event.Opened({ by })]),
+      _: Decider.ignore,
+    },
+    Open: { _: Decider.ignore },
+  },
+  evolve: {
+    Closed: {
+      Opened: ({ by }) => State.Open({ by }),
+      _: Decider.ignore,
+    },
+    Open: { _: Decider.ignore },
+  },
+})
+
+const events = Effect.runSync(Door.decide(Command.Open({ by: 'alice' }), Door.initialState))
+assert.deepEqual(events, [Event.Opened({ by: 'alice' })])
+const next = events.reduce(Door.evolve, Door.initialState)
+assert.deepEqual(next, State.Open({ by: 'alice' }))
+`
+  Fs.writeFileSync(Path.join(consumerDir, 'runtime.mjs'), runtimeScript)
+  execFileSync(process.execPath, [Path.join(consumerDir, 'runtime.mjs')], {
+    cwd: consumerDir,
+    stdio: 'inherit',
+  })
+
+  const consumerTs = `import * as Data from 'effect/Data'
+import * as Effect from 'effect/Effect'
+import { Decider } from 'effect-decider'
+import * as DirectDecider from 'effect-decider/Decider'
+
+class AlreadyOpen extends Data.TaggedError('AlreadyOpen')<{ readonly by: string }> {}
+
+type State = Data.TaggedEnum<{
+  Closed: Record<never, never>
+  Open: { readonly by: string }
+}>
+const State = Data.taggedEnum<State>()
+
+type Command = Data.TaggedEnum<{
+  Open: { readonly by: string }
+  Close: Record<never, never>
+}>
+const Command = Data.taggedEnum<Command>()
+
+type Event = Data.TaggedEnum<{
+  Opened: { readonly by: string }
+  Closed: Record<never, never>
+}>
+const Event = Data.taggedEnum<Event>()
+
+const Door = Decider.make<State, Command, Event>()({
+  initialState: State.Closed(),
+  decide: {
+    Closed: {
+      Open: ({ by }) => Effect.succeed([Event.Opened({ by })]),
+      _: DirectDecider.ignore,
+    },
+    Open: {
+      Open: ({ by }) => Effect.fail(new AlreadyOpen({ by })),
+      Close: () => Effect.succeed([Event.Closed()]),
+    },
+  },
+  evolve: {
+    Closed: {
+      Opened: ({ by }) => State.Open({ by }),
+      _: Decider.ignore,
+    },
+    Open: {
+      Closed: () => State.Closed(),
+      _: Decider.ignore,
+    },
+  },
+})
+
+export const openEffect = Door.decide(Command.Open({ by: 'alice' }), Door.initialState)
+export type OpenError = Decider.Error<typeof Door, 'Open', 'Open'>
+export type OpenEvent = DirectDecider.Event<typeof Door, 'Closed', 'Open'>
+`
+  Fs.writeFileSync(Path.join(consumerDir, 'consumer.ts'), consumerTs)
+
+  const configs = [
+    {
+      name: 'nodenext',
+      compilerOptions: {
+        target: 'ES2022',
+        lib: ['ES2023', 'DOM', 'DOM.Iterable'],
+        module: 'NodeNext',
+        moduleResolution: 'NodeNext',
+        strict: true,
+        exactOptionalPropertyTypes: true,
+        noEmit: true,
+        skipLibCheck: false,
+        types: [],
+      },
+    },
+    {
+      name: 'bundler',
+      compilerOptions: {
+        target: 'ES2022',
+        lib: ['ES2023', 'DOM', 'DOM.Iterable'],
+        module: 'ESNext',
+        moduleResolution: 'bundler',
+        strict: true,
+        exactOptionalPropertyTypes: true,
+        noEmit: true,
+        skipLibCheck: false,
+        types: [],
+      },
+    },
+  ]
+
+  for (const config of configs) {
+    const configPath = Path.join(consumerDir, `tsconfig.${config.name}.json`)
+    Fs.writeFileSync(
+      configPath,
+      JSON.stringify({ compilerOptions: config.compilerOptions, files: ['consumer.ts'] }, null, 2),
+    )
+    execFileSync(tscBin, ['-p', configPath], { cwd: consumerDir, stdio: 'inherit' })
+    console.info(`Consumer typecheck (${config.name}, skipLibCheck: false) passed.`)
+  }
+} finally {
+  Fs.rmSync(tempDir, { recursive: true, force: true })
+}

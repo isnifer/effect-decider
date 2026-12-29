@@ -1,0 +1,262 @@
+import { describe, expect, it } from '@effect/vitest'
+import * as Cause from 'effect/Cause'
+import * as Data from 'effect/Data'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import { Decider } from '../src/index.ts'
+
+class OrderNotOpen extends Data.TaggedError('OrderNotOpen')<{ readonly orderId: string }> {}
+class DiscountLimitExceeded extends Data.TaggedError('DiscountLimitExceeded')<{
+  readonly percent: number
+}> {}
+class EmptyOrderCannotClose extends Data.TaggedError('EmptyOrderCannotClose')<{
+  readonly orderId: string
+}> {}
+
+type OrderCommand = Data.TaggedEnum<{
+  OpenOrder: { readonly orderId: string }
+  AddItem: { readonly sku: string }
+  ApplyDiscount: { readonly orderId: string; readonly percent: number }
+  CloseOrder: Record<never, never>
+}>
+const OrderCommand = Data.taggedEnum<OrderCommand>()
+
+type OrderEvent = Data.TaggedEnum<{
+  OrderOpened: { readonly orderId: string }
+  ItemAdded: { readonly sku: string }
+  DiscountApplied: { readonly percent: number }
+  OrderClosed: { readonly orderId: string }
+}>
+const OrderEvent = Data.taggedEnum<OrderEvent>()
+
+type OrderState = Data.TaggedEnum<{
+  Empty: Record<never, never>
+  Open: {
+    readonly orderId: string
+    readonly items: ReadonlyArray<string>
+    readonly discount: number
+  }
+  Closed: Record<never, never>
+}>
+const OrderState = Data.taggedEnum<OrderState>()
+
+const OrderDecider = Decider.make<OrderState, OrderCommand, OrderEvent>()({
+  initialState: OrderState.Empty(),
+  decide: {
+    Empty: {
+      OpenOrder: ({ orderId }) => Effect.succeed([OrderEvent.OrderOpened({ orderId })]),
+      ApplyDiscount: ({ orderId }) => Effect.fail(new OrderNotOpen({ orderId })),
+      _: Decider.ignore,
+    },
+    Open: {
+      OpenOrder: () => Effect.succeed([]),
+      AddItem: ({ sku }, { items }) =>
+        Effect.succeed(items.includes(sku) ? [] : [OrderEvent.ItemAdded({ sku })]),
+      ApplyDiscount: ({ percent }) =>
+        percent > 50
+          ? Effect.fail(new DiscountLimitExceeded({ percent }))
+          : Effect.succeed([OrderEvent.DiscountApplied({ percent })]),
+      CloseOrder: (_, { orderId, items }) =>
+        items.length === 0
+          ? Effect.fail(new EmptyOrderCannotClose({ orderId }))
+          : Effect.succeed([OrderEvent.OrderClosed({ orderId })]),
+    },
+    Closed: { _: Decider.ignore },
+  },
+  evolve: {
+    Empty: {
+      OrderOpened: ({ orderId }) => OrderState.Open({ orderId, items: [], discount: 0 }),
+      _: Decider.ignore,
+    },
+    Open: {
+      ItemAdded: ({ sku }, state) => OrderState.Open({ ...state, items: [...state.items, sku] }),
+      DiscountApplied: ({ percent }, state) => OrderState.Open({ ...state, discount: percent }),
+      OrderClosed: () => OrderState.Closed(),
+      _: Decider.ignore,
+    },
+    Closed: { _: Decider.ignore },
+  },
+})
+
+describe('Decider.make', () => {
+  it.effect('preserves initialState and folds decided events into the next state', () =>
+    Effect.gen(function* () {
+      expect(OrderDecider.initialState).toStrictEqual(OrderState.Empty())
+
+      const opened = yield* OrderDecider.decide(
+        OrderCommand.OpenOrder({ orderId: 'o1' }),
+        OrderDecider.initialState,
+      )
+      const openState = opened.reduce(OrderDecider.evolve, OrderDecider.initialState)
+
+      expect(opened).toStrictEqual([OrderEvent.OrderOpened({ orderId: 'o1' })])
+      expect(openState).toStrictEqual(OrderState.Open({ orderId: 'o1', items: [], discount: 0 }))
+    }),
+  )
+
+  it.effect('returns empty events for ignored state/command pairs', () =>
+    Effect.gen(function* () {
+      const emptyEvents = yield* OrderDecider.decide(
+        OrderCommand.AddItem({ sku: 'book-1' }),
+        OrderDecider.initialState,
+      )
+      const closedEvents = yield* OrderDecider.decide(
+        OrderCommand.CloseOrder(),
+        OrderState.Closed(),
+      )
+
+      expect(emptyEvents).toStrictEqual([])
+      expect(closedEvents).toStrictEqual([])
+    }),
+  )
+
+  it.effect('supports distinct handlers and errors for the same command across states', () =>
+    Effect.gen(function* () {
+      const open = OrderState.Open({ orderId: 'o1', items: ['book-1'], discount: 0 })
+
+      const emptyExit = yield* Effect.exit(
+        OrderDecider.decide(
+          OrderCommand.ApplyDiscount({ orderId: 'o1', percent: 10 }),
+          OrderDecider.initialState,
+        ),
+      )
+      const openExit = yield* Effect.exit(
+        OrderDecider.decide(OrderCommand.ApplyDiscount({ orderId: 'o1', percent: 80 }), open),
+      )
+
+      expect(Exit.isFailure(emptyExit) && Cause.squash(emptyExit.cause)).toStrictEqual(
+        new OrderNotOpen({ orderId: 'o1' }),
+      )
+      expect(Exit.isFailure(openExit) && Cause.squash(openExit.cause)).toStrictEqual(
+        new DiscountLimitExceeded({ percent: 80 }),
+      )
+    }),
+  )
+
+  it.effect('keeps decide lazy so synchronous handler throws become Effect defects', () =>
+    Effect.gen(function* () {
+      const ThrowingDecider = Decider.make<OrderState, OrderCommand, OrderEvent>()({
+        initialState: OrderState.Empty(),
+        decide: {
+          Empty: {
+            OpenOrder: () => {
+              throw new Error('boom')
+            },
+            _: Decider.ignore,
+          },
+          Open: { _: Decider.ignore },
+          Closed: { _: Decider.ignore },
+        },
+        evolve: {
+          Empty: { _: Decider.ignore },
+          Open: { _: Decider.ignore },
+          Closed: { _: Decider.ignore },
+        },
+      })
+
+      const effect = ThrowingDecider.decide(
+        OrderCommand.OpenOrder({ orderId: 'o1' }),
+        ThrowingDecider.initialState,
+      )
+      const exit = yield* Effect.exit(effect)
+
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true)
+    }),
+  )
+
+  it('returns the exact same state object for ignored events in evolve', () => {
+    const empty = OrderDecider.initialState
+    const open = OrderState.Open({ orderId: 'o1', items: [], discount: 0 })
+    const closed = OrderState.Closed()
+
+    expect(OrderDecider.evolve(empty, OrderEvent.OrderClosed({ orderId: 'o1' }))).toBe(empty)
+    expect(OrderDecider.evolve(open, OrderEvent.OrderOpened({ orderId: 'o2' }))).toBe(open)
+    expect(OrderDecider.evolve(closed, OrderEvent.ItemAdded({ sku: 'book-1' }))).toBe(closed)
+  })
+
+  it.effect('does not reach Object.prototype for absent tags like toString or constructor', () =>
+    Effect.gen(function* () {
+      type ProtoState = Data.TaggedEnum<{
+        Idle: Record<never, never>
+      }>
+      const ProtoState = Data.taggedEnum<ProtoState>()
+
+      type ProtoCommand = Data.TaggedEnum<{
+        toString: Record<never, never>
+        constructor: Record<never, never>
+      }>
+      const ProtoCommand = Data.taggedEnum<ProtoCommand>()
+
+      type ProtoEvent = Data.TaggedEnum<{
+        toString: Record<never, never>
+        constructor: Record<never, never>
+      }>
+      const ProtoEvent = Data.taggedEnum<ProtoEvent>()
+
+      const ProtoDecider = Decider.make<ProtoState, ProtoCommand, ProtoEvent>()({
+        initialState: ProtoState.Idle(),
+        // @ts-expect-error Object.prototype keys like `constructor` clash with Partial<T> next to `_: ignore`; runtime lookup must still skip Object.prototype
+        decide: { Idle: { _: Decider.ignore } },
+        // @ts-expect-error Object.prototype keys like `constructor` clash with Partial<T> next to `_: ignore`; runtime lookup must still skip Object.prototype
+        evolve: { Idle: { _: Decider.ignore } },
+      })
+
+      const idle = ProtoDecider.initialState
+
+      expect(yield* ProtoDecider.decide(ProtoCommand.toString(), idle)).toStrictEqual([])
+      expect(yield* ProtoDecider.decide(ProtoCommand.constructor(), idle)).toStrictEqual([])
+      expect(ProtoDecider.evolve(idle, ProtoEvent.toString())).toBe(idle)
+      expect(ProtoDecider.evolve(idle, ProtoEvent.constructor())).toBe(idle)
+    }),
+  )
+
+  it.effect('omits initialState at runtime when not provided', () =>
+    Effect.gen(function* () {
+      type LabelState = Data.TaggedEnum<{
+        Active: { readonly name: string }
+        Removed: Record<never, never>
+      }>
+      const LabelState = Data.taggedEnum<LabelState>()
+
+      type LabelCommand = Data.TaggedEnum<{
+        Rename: { readonly name: string }
+        Remove: Record<never, never>
+      }>
+      const LabelCommand = Data.taggedEnum<LabelCommand>()
+
+      type LabelEvent = Data.TaggedEnum<{
+        Renamed: { readonly name: string }
+        Removed: Record<never, never>
+      }>
+      const LabelEvent = Data.taggedEnum<LabelEvent>()
+
+      const LabelDecider = Decider.make<LabelState, LabelCommand, LabelEvent>()({
+        decide: {
+          Active: {
+            Rename: ({ name }, state) =>
+              Effect.succeed(name === state.name ? [] : [LabelEvent.Renamed({ name })]),
+            Remove: () => Effect.succeed([LabelEvent.Removed()]),
+          },
+          Removed: { _: Decider.ignore },
+        },
+        evolve: {
+          Active: {
+            Renamed: ({ name }) => LabelState.Active({ name }),
+            Removed: () => LabelState.Removed(),
+          },
+          Removed: { _: Decider.ignore },
+        },
+      })
+
+      expect('initialState' in LabelDecider).toBe(false)
+
+      const active = LabelState.Active({ name: 'old' })
+      const events = yield* LabelDecider.decide(LabelCommand.Rename({ name: 'new' }), active)
+      expect(events).toStrictEqual([LabelEvent.Renamed({ name: 'new' })])
+      expect(events.reduce(LabelDecider.evolve, active)).toStrictEqual(
+        LabelState.Active({ name: 'new' }),
+      )
+    }),
+  )
+})

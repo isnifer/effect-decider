@@ -1,0 +1,385 @@
+import * as Data from 'effect/Data'
+import * as Effect from 'effect/Effect'
+import type * as Types from 'effect/Types'
+import { describe, expect, it } from 'tstyche'
+import { Decider } from '../src/index.ts'
+
+class OrderNotOpen extends Data.TaggedError('OrderNotOpen')<{ readonly orderId: string }> {}
+class DiscountLimitExceeded extends Data.TaggedError('DiscountLimitExceeded')<{
+  readonly percent: number
+}> {}
+class EmptyOrderCannotClose extends Data.TaggedError('EmptyOrderCannotClose')<{
+  readonly orderId: string
+}> {}
+
+type OrderCommand = Data.TaggedEnum<{
+  OpenOrder: { readonly orderId: string }
+  AddItem: { readonly sku: string }
+  ApplyDiscount: { readonly orderId: string; readonly percent: number }
+  CloseOrder: Record<never, never>
+}>
+const OrderCommand = Data.taggedEnum<OrderCommand>()
+
+type OrderEvent = Data.TaggedEnum<{
+  OrderOpened: { readonly orderId: string }
+  ItemAdded: { readonly sku: string }
+  DiscountApplied: { readonly percent: number }
+  OrderClosed: { readonly orderId: string }
+}>
+const OrderEvent = Data.taggedEnum<OrderEvent>()
+
+type OrderState = Data.TaggedEnum<{
+  Empty: Record<never, never>
+  Open: {
+    readonly orderId: string
+    readonly items: ReadonlyArray<string>
+    readonly discount: number
+  }
+  Closed: Record<never, never>
+}>
+const OrderState = Data.taggedEnum<OrderState>()
+
+const OrderDecider = Decider.make<OrderState, OrderCommand, OrderEvent>()({
+  initialState: OrderState.Empty(),
+  decide: {
+    Empty: {
+      OpenOrder: ({ orderId }) => Effect.succeed([OrderEvent.OrderOpened({ orderId })]),
+      ApplyDiscount: ({ orderId }) => Effect.fail(new OrderNotOpen({ orderId })),
+      _: Decider.ignore,
+    },
+    Open: {
+      OpenOrder: () => Effect.succeed([]),
+      AddItem: ({ sku }, state) =>
+        Effect.succeed(state.items.includes(sku) ? [] : [OrderEvent.ItemAdded({ sku })]),
+      ApplyDiscount: ({ percent }) =>
+        percent > 50
+          ? Effect.fail(new DiscountLimitExceeded({ percent }))
+          : Effect.succeed([OrderEvent.DiscountApplied({ percent })]),
+      CloseOrder: (_, state) =>
+        state.items.length === 0
+          ? Effect.fail(new EmptyOrderCannotClose({ orderId: state.orderId }))
+          : Effect.succeed([OrderEvent.OrderClosed({ orderId: state.orderId })]),
+    },
+    Closed: { _: Decider.ignore },
+  },
+  evolve: {
+    Empty: {
+      OrderOpened: ({ orderId }) => OrderState.Open({ orderId, items: [], discount: 0 }),
+      _: Decider.ignore,
+    },
+    Open: {
+      ItemAdded: ({ sku }, state) => OrderState.Open({ ...state, items: [...state.items, sku] }),
+      DiscountApplied: ({ percent }, state) => OrderState.Open({ ...state, discount: percent }),
+      OrderClosed: () => OrderState.Closed(),
+      _: Decider.ignore,
+    },
+    Closed: { _: Decider.ignore },
+  },
+})
+
+declare const anyState: OrderState
+declare const anyCommand: OrderCommand
+declare const emptyState: Types.ExtractTag<OrderState, 'Empty'>
+declare const openState: Types.ExtractTag<OrderState, 'Open'>
+declare const closedState: Types.ExtractTag<OrderState, 'Closed'>
+
+const emptyEvolve = {
+  Empty: { _: Decider.ignore },
+  Open: { _: Decider.ignore },
+  Closed: { _: Decider.ignore },
+} as const
+const noEvents = () => Effect.succeed([])
+
+describe('Decider', () => {
+  it('preserves narrow initialState and per-pair decide types', () => {
+    expect(OrderDecider.initialState).type.toBe<Types.ExtractTag<OrderState, 'Empty'>>()
+
+    expect(OrderDecider.decide(OrderCommand.OpenOrder({ orderId: 'o1' }), emptyState)).type.toBe<
+      Effect.Effect<ReadonlyArray<Types.ExtractTag<OrderEvent, 'OrderOpened'>>>
+    >()
+
+    expect(OrderDecider.decide(OrderCommand.OpenOrder({ orderId: 'o1' }), anyState)).type.toBe<
+      Effect.Effect<ReadonlyArray<Types.ExtractTag<OrderEvent, 'OrderOpened'>>>
+    >()
+
+    expect(
+      OrderDecider.decide(OrderCommand.ApplyDiscount({ orderId: 'o1', percent: 10 }), emptyState),
+    ).type.toBe<Effect.Effect<ReadonlyArray<never>, OrderNotOpen>>()
+
+    expect(
+      OrderDecider.decide(OrderCommand.ApplyDiscount({ orderId: 'o1', percent: 10 }), openState),
+    ).type.toBe<
+      Effect.Effect<
+        ReadonlyArray<Types.ExtractTag<OrderEvent, 'DiscountApplied'>>,
+        DiscountLimitExceeded
+      >
+    >()
+  })
+
+  it('widens decide across state and command unions and narrows ignored pairs to never', () => {
+    expect(
+      OrderDecider.decide(OrderCommand.ApplyDiscount({ orderId: 'o1', percent: 10 }), anyState),
+    ).type.toBe<
+      Effect.Effect<
+        ReadonlyArray<Types.ExtractTag<OrderEvent, 'DiscountApplied'>>,
+        OrderNotOpen | DiscountLimitExceeded
+      >
+    >()
+
+    expect(OrderDecider.decide(anyCommand, closedState)).type.toBe<
+      Effect.Effect<ReadonlyArray<never>>
+    >()
+
+    expect(OrderDecider.decide(OrderCommand.AddItem({ sku: 's1' }), emptyState)).type.toBe<
+      Effect.Effect<ReadonlyArray<never>>
+    >()
+
+    expect(OrderDecider.decide(OrderCommand.CloseOrder(), closedState)).type.toBe<
+      Effect.Effect<ReadonlyArray<never>>
+    >()
+  })
+
+  it('exposes Error and Event type helpers over a Decider', () => {
+    expect<Decider.Error<typeof OrderDecider, 'Empty', 'ApplyDiscount'>>().type.toBe<OrderNotOpen>()
+    expect<
+      Decider.Error<typeof OrderDecider, 'Open', 'ApplyDiscount'>
+    >().type.toBe<DiscountLimitExceeded>()
+    expect<Decider.Error<typeof OrderDecider, Types.Tags<OrderState>, 'ApplyDiscount'>>().type.toBe<
+      OrderNotOpen | DiscountLimitExceeded
+    >()
+    expect<Decider.Error<typeof OrderDecider>>().type.toBe<
+      OrderNotOpen | DiscountLimitExceeded | EmptyOrderCannotClose
+    >()
+
+    expect<Decider.Event<typeof OrderDecider, 'Empty', 'OpenOrder'>>().type.toBe<
+      Types.ExtractTag<OrderEvent, 'OrderOpened'>
+    >()
+    expect<Decider.Event<typeof OrderDecider, 'Empty', 'AddItem'>>().type.toBe<never>()
+    expect<Decider.Event<typeof OrderDecider, 'Empty', 'ApplyDiscount'>>().type.toBe<never>()
+
+    type OrderTable = Decider.DecideTable<OrderState, OrderCommand, OrderEvent>
+    // @ts-expect-error does not satisfy the constraint
+    expect<Decider.Error<typeof OrderDecider, 'Oepn', 'ApplyDiscount'>>().type.toBe<never>()
+    // @ts-expect-error does not satisfy the constraint
+    expect<Decider.Event<typeof OrderDecider, 'Open', 'AplyDiscount'>>().type.toBe<never>()
+    // @ts-expect-error is missing the following properties from type 'DeciderShape'
+    expect<Decider.Error<OrderTable>>().type.toBe<never>()
+
+    const SpreadOrderDecider = { ...OrderDecider, isTerminal: OrderState.$is('Closed') }
+    expect<
+      Decider.Error<typeof SpreadOrderDecider, 'Empty', 'ApplyDiscount'>
+    >().type.toBe<OrderNotOpen>()
+    expect<
+      Decider.Error<typeof SpreadOrderDecider, 'Open', 'ApplyDiscount'>
+    >().type.toBe<DiscountLimitExceeded>()
+    expect<Decider.Error<typeof SpreadOrderDecider>>().type.toBe<
+      OrderNotOpen | DiscountLimitExceeded | EmptyOrderCannotClose
+    >()
+    expect<Decider.Event<typeof SpreadOrderDecider, 'Empty', 'OpenOrder'>>().type.toBe<
+      Types.ExtractTag<OrderEvent, 'OrderOpened'>
+    >()
+
+    type WithoutHandlers = {
+      readonly decide: typeof OrderDecider.decide
+      readonly evolve: typeof OrderDecider.evolve
+    }
+    // @ts-expect-error Property 'handlers' is missing
+    expect<Decider.Error<WithoutHandlers>>().type.toBe<never>()
+    // @ts-expect-error Property 'handlers' is missing
+    expect<Decider.Event<WithoutHandlers>>().type.toBe<never>()
+  })
+
+  it('rejects missing states, missing commands/events, and misspelled tags at definition', () => {
+    Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      initialState: OrderState.Empty(),
+      evolve: emptyEvolve,
+      // @ts-expect-error Property 'Closed' is missing
+      decide: {
+        Empty: { _: Decider.ignore },
+        Open: { _: Decider.ignore },
+      },
+    })
+
+    Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      initialState: OrderState.Empty(),
+      decide: {
+        Empty: { _: Decider.ignore },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+      // @ts-expect-error Property 'Closed' is missing
+      evolve: {
+        Empty: { _: Decider.ignore },
+        Open: { _: Decider.ignore },
+      },
+    })
+
+    Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      initialState: OrderState.Empty(),
+      evolve: emptyEvolve,
+      decide: {
+        Empty: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+        // Missing CloseOrder without `_: ignore`
+        // @ts-expect-error Property '_' is missing
+        Open: {
+          OpenOrder: noEvents,
+          AddItem: noEvents,
+          ApplyDiscount: noEvents,
+        },
+      },
+    })
+
+    Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      initialState: OrderState.Empty(),
+      decide: {
+        Empty: { _: Decider.ignore },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+      evolve: {
+        Empty: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+        // Missing OrderClosed without `_: ignore`
+        // @ts-expect-error Property '_' is missing
+        Open: {
+          OrderOpened: (_, state) => state,
+          ItemAdded: (_, state) => state,
+          DiscountApplied: (_, state) => state,
+        },
+      },
+    })
+
+    Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      initialState: OrderState.Empty(),
+      evolve: emptyEvolve,
+      decide: {
+        Empty: {
+          // @ts-expect-error is not assignable to type 'never'
+          OpenOdrer: noEvents,
+          _: Decider.ignore,
+        },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+    })
+
+    Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      initialState: OrderState.Empty(),
+      decide: {
+        Empty: { _: Decider.ignore },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+      evolve: {
+        Empty: {
+          // @ts-expect-error is not assignable to type 'never'
+          OrderOpned: (_event: never, state: OrderState) => state,
+          _: Decider.ignore,
+        },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+    })
+  })
+
+  it('rejects invalid emitted events and Object.prototype handler signatures', () => {
+    Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      initialState: OrderState.Empty(),
+      evolve: emptyEvolve,
+      decide: {
+        Empty: {
+          // @ts-expect-error NotAnOrderEvent
+          OpenOrder: () => Effect.succeed([{ _tag: 'NotAnOrderEvent' as const }]),
+          _: Decider.ignore,
+        },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+    })
+
+    type ProtoState = Data.TaggedEnum<{ A: Record<never, never> }>
+    const ProtoState = Data.taggedEnum<ProtoState>()
+    type ProtoCommand = Data.TaggedEnum<{ toString: Record<never, never> }>
+    type ProtoEvent = Data.TaggedEnum<{ Done: Record<never, never> }>
+
+    Decider.make<ProtoState, ProtoCommand, ProtoEvent>()({
+      initialState: ProtoState.A(),
+      evolve: { A: { _: Decider.ignore } },
+      decide: {
+        A: {
+          // @ts-expect-error Type 'string' is not assignable to type 'Effect
+          toString: () => 'x',
+          _: Decider.ignore,
+        },
+      },
+    })
+  })
+
+  it('supports deciders without initialState and rejects explicit undefined', () => {
+    class RenameRefused extends Data.TaggedError('RenameRefused')<{ readonly label: string }> {}
+
+    type LabelState = Data.TaggedEnum<{
+      Active: { readonly name: string }
+      Removed: Record<never, never>
+    }>
+    const LabelState = Data.taggedEnum<LabelState>()
+
+    type LabelCommand = Data.TaggedEnum<{
+      Rename: { readonly name: string }
+      Remove: Record<never, never>
+    }>
+    const LabelCommand = Data.taggedEnum<LabelCommand>()
+
+    type LabelEvent = Data.TaggedEnum<{
+      Renamed: { readonly name: string }
+      Removed: Record<never, never>
+    }>
+    const LabelEvent = Data.taggedEnum<LabelEvent>()
+
+    const LabelDecider = Decider.make<LabelState, LabelCommand, LabelEvent>()({
+      decide: {
+        Active: {
+          Rename: ({ name }) =>
+            name === ''
+              ? Effect.fail(new RenameRefused({ label: name }))
+              : Effect.succeed([LabelEvent.Renamed({ name })]),
+          Remove: () => Effect.succeed([LabelEvent.Removed()]),
+        },
+        Removed: { _: Decider.ignore },
+      },
+      evolve: {
+        Active: {
+          Renamed: ({ name }) => LabelState.Active({ name }),
+          Removed: () => LabelState.Removed(),
+        },
+        Removed: { _: Decider.ignore },
+      },
+    })
+
+    // @ts-expect-error Property 'initialState' does not exist
+    ;(() => LabelDecider.initialState)()
+
+    expect<Decider.Error<typeof LabelDecider, 'Active', 'Rename'>>().type.toBe<RenameRefused>()
+    expect<Decider.Error<typeof LabelDecider, 'Removed', 'Rename'>>().type.toBe<never>()
+    expect<Decider.Event<typeof LabelDecider, 'Active', 'Rename'>>().type.toBe<
+      Types.ExtractTag<LabelEvent, 'Renamed'>
+    >()
+    expect<Decider.Error<typeof LabelDecider>>().type.toBe<RenameRefused>()
+
+    const SpreadLabelDecider = { ...LabelDecider, isTerminal: LabelState.$is('Removed') }
+    expect<
+      Decider.Error<typeof SpreadLabelDecider, 'Active', 'Rename'>
+    >().type.toBe<RenameRefused>()
+    expect<Decider.Event<typeof SpreadLabelDecider, 'Active', 'Rename'>>().type.toBe<
+      Types.ExtractTag<LabelEvent, 'Renamed'>
+    >()
+
+    // @ts-expect-error Types of property 'initialState' are incompatible
+    Decider.make<LabelState, LabelCommand, LabelEvent>()({
+      initialState: undefined,
+      decide: { Active: { _: Decider.ignore }, Removed: { _: Decider.ignore } },
+      evolve: { Active: { _: Decider.ignore }, Removed: { _: Decider.ignore } },
+    })
+  })
+})
