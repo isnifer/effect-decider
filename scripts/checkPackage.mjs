@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process'
 import * as Fs from 'node:fs'
+import { createRequire } from 'node:module'
 import * as Os from 'node:os'
 import * as Path from 'node:path'
 import { promisify } from 'node:util'
@@ -67,6 +68,33 @@ try {
       stdio: 'inherit',
     },
   )
+
+  const consumerRequire = createRequire(Path.join(consumerDir, 'package.json'))
+  const ts = consumerRequire('typescript')
+  const declarations = Path.join(
+    consumerDir,
+    'node_modules',
+    'effect-decider',
+    'dist',
+    'Decider.d.ts',
+  )
+  const program = ts.createProgram([declarations], {
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+  })
+  const checker = program.getTypeChecker()
+  const publicExports = checker.getExportsOfModule(
+    checker.getSymbolAtLocation(program.getSourceFile(declarations)),
+  )
+  const undocumented = publicExports.filter(
+    symbol => symbol.getDocumentationComment(checker).length === 0,
+  )
+  if (publicExports.length === 0 || undocumented.length > 0) {
+    throw new Error(
+      `Exports without documentation in dist/Decider.d.ts: ${undocumented.map(symbol => symbol.name).join(', ') || 'no exports found'}`,
+    )
+  }
+  console.info(`Documentation found on all ${publicExports.length} exports.`)
 
   const runtimeScript = `import assert from 'node:assert/strict'
 import * as Data from 'effect/Data'

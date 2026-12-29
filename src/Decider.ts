@@ -424,6 +424,12 @@ const lookup = <I extends Tagged, S extends Tagged, O>(
   return typeof handler === 'function' ? handler : undefined
 }
 
+// Including `name` keeps `Predicate<S>` distinct from `(state: S) => boolean` so TypeScript still infers `T` for plain boolean functions in `T & Predicate<S>`.
+interface Predicate<S> {
+  (state: S): boolean
+  readonly name: string
+}
+
 /**
  * Creates a typed {@link Decider} from state-keyed `decide` and `evolve`
  * tables, with optional `initialState` and `isTerminal`.
@@ -458,8 +464,15 @@ const lookup = <I extends Tagged, S extends Tagged, O>(
  * - When TypeScript says "Property '_' is missing" on a state row, a command
  *   or event in that row has no handler. Add the missing handler, and use
  *   `_: ignore` only when the state should ignore it.
- * - Passing `initialState: undefined` or `isTerminal: undefined` is a compile
- *   error; omit the field instead.
+ * - With `exactOptionalPropertyTypes`, passing `initialState: undefined` or
+ *   `isTerminal: undefined` is a compile error. Without it (the TypeScript
+ *   default), it compiles and types `initialState` as a state even though the
+ *   property is absent at run time, so reading it can crash; omit the field
+ *   instead.
+ * - `decide` handlers cannot require Effect services; load external data first
+ *   and pass it in the command.
+ * - A tag that bypasses the types at run time is a no-op; decode stored events
+ *   with `Schema` before folding them.
  * - A command or event tag that collides with an `Object.prototype` property
  *   (such as `toString` or `constructor`) may fail to compile when omitted in
  *   a row that uses `_: ignore` (whole-row `ignore` is unaffected).
@@ -521,12 +534,6 @@ const lookup = <I extends Tagged, S extends Tagged, O>(
  * @category constructors
  * @since 0.1.0
  */
-// Including `name` keeps `Predicate<S>` distinct from `(state: S) => boolean` so TypeScript still infers `T` for plain boolean functions in `T & Predicate<S>`.
-interface Predicate<S> {
-  (state: S): boolean
-  readonly name: string
-}
-
 export const make = <S extends Tagged, C extends Tagged, E extends Tagged>() => {
   function build<
     const D extends DecideTable<S, C, E>,

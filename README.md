@@ -148,8 +148,8 @@ When TypeScript says "Property '_' is missing" on a state row, a command or even
 - **Survives object spread:** `Decider.Error` and `Decider.Event` still work after `{ ...decider, name }`.
 - **Valid emitted events:** returning an event outside `Event` fails to compile.
 - **Pure handlers (`R = never`):** `decide` handlers cannot require Effect services, so load data first and pass it in the command.
-- **Optional `initialState`:** when provided, `initialState` keeps its narrow variant type; when omitted, the decider has no `initialState` property (rejecting `initialState: undefined` requires `exactOptionalPropertyTypes`).
-- **Optional `isTerminal`:** when provided, `isTerminal` keeps its exact function type (preserving type guards) and requires handling all states; when omitted, the decider has no `isTerminal` property (rejecting `isTerminal: undefined` requires `exactOptionalPropertyTypes`).
+- **Optional `initialState`:** when provided, `initialState` keeps its narrow variant type; when omitted, the decider has no `initialState` property.
+- **Optional `isTerminal`:** when provided, `isTerminal` keeps its exact function type (preserving type guards) and requires handling all states; when omitted, the decider has no `isTerminal` property.
 - **Lazy `decide`:** `decide` wraps dispatch in `Effect.suspend`, so synchronous throws become Effect defects instead of throwing at the call site.
 
 ## What TypeScript cannot check
@@ -157,6 +157,7 @@ When TypeScript says "Property '_' is missing" on a state row, a command or even
 - **New variants under `Decider.ignore`:** adding a new command or event later is silently treated as a no-op in ignored rows and rows with `_: Decider.ignore`; rows without it require a handler.
 - **Consistency between `decide` and `evolve`:** TypeScript does not check that every event emitted by `decide` is handled by `evolve` in the state where it occurs. Cover transitions with tests.
 - **Unknown tags at run time:** a tag that bypasses the types is treated as a no-op in every row, so decode stored events with `Schema` before folding them.
+- **Explicit `undefined` without `exactOptionalPropertyTypes`:** with the TypeScript default (`exactOptionalPropertyTypes: false`), passing `undefined` (or a value typed `S | undefined`) as `initialState` compiles and types `decider.initialState` as `S` even though the property is absent at run time, so reading it can crash. Omit the field instead.
 - **Non-tagged unions:** `State`, `Command`, and `Event` must be discriminated unions with a `readonly _tag: string` field (such as `Data.TaggedEnum`).
 - **`Object.prototype` tag names next to `_: Decider.ignore`:** a command or event tag that collides with an `Object.prototype` property (such as `toString` or `constructor`) may fail to compile when omitted in a row with `_: Decider.ignore` (whole-row `Decider.ignore` is unaffected).
 
