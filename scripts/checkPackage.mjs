@@ -162,6 +162,8 @@ const Door = Decider.make<State, Command, Event>()({
 
 export const openEffect = Door.decide(Command.Open({ by: 'alice' }), Door.initialState)
 export const isDoorTerminal: boolean = Door.isTerminal(Door.initialState)
+export type DoorState = Decider.State<typeof Door>
+export type DoorCommand = Decider.Command<typeof Door>
 export type OpenError = Decider.Error<typeof Door, 'Open', 'Open'>
 export type OpenEvent = DirectDecider.Event<typeof Door, 'Closed', 'Open'>
 

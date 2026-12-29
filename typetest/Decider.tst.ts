@@ -90,6 +90,11 @@ declare const inspectDecider: <
 >(
   decider: Decider.Decider<S, C, E>,
 ) => { readonly s: S; readonly c: C; readonly e: E }
+declare const runAny: <T extends Decider.Any>(
+  decider: T,
+  state: Decider.State<T>,
+  command: Decider.Command<T>,
+) => Decider.State<T>
 
 const emptyEvolve = {
   Empty: { _: Decider.ignore },
@@ -170,7 +175,7 @@ describe('Decider', () => {
     expect<Decider.Error<typeof OrderDecider, 'Oepn', 'ApplyDiscount'>>().type.toBe<never>()
     // @ts-expect-error does not satisfy the constraint
     expect<Decider.Event<typeof OrderDecider, 'Open', 'AplyDiscount'>>().type.toBe<never>()
-    // @ts-expect-error is missing the following properties from type 'DeciderShape'
+    // @ts-expect-error is missing the following properties from type 'Any'
     expect<Decider.Error<OrderTable>>().type.toBe<never>()
 
     const SpreadOrderDecider = { ...OrderDecider, isTerminal: OrderState.$is('Closed') }
@@ -573,5 +578,59 @@ describe('Decider', () => {
       readonly c: OrderCommand
       readonly e: OrderEvent
     }>()
+  })
+
+  it('exposes Any, State, and Command helpers for generic code over any decider', () => {
+    type OtherState = Data.TaggedEnum<{ Idle: {} }>
+    type OtherCommand = Data.TaggedEnum<{ Ping: {} }>
+    const OtherCommand = Data.taggedEnum<OtherCommand>()
+    type OtherEvent = Data.TaggedEnum<{ Pong: {} }>
+
+    const NoInitial = Decider.make<OtherState, OtherCommand, OtherEvent>()({
+      decide: { Idle: { _: Decider.ignore } },
+      evolve: { Idle: { _: Decider.ignore } },
+    })
+
+    const WithTerminal = Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      initialState: OrderState.Empty(),
+      isTerminal: OrderState.$is('Closed'),
+      decide: {
+        Empty: { _: Decider.ignore },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+      evolve: emptyEvolve,
+    })
+
+    const Spread = { ...OrderDecider, name: 'order' }
+
+    expect(OrderDecider).type.toBeAssignableTo<Decider.Any>()
+    expect(NoInitial).type.toBeAssignableTo<Decider.Any>()
+    expect(WithTerminal).type.toBeAssignableTo<Decider.Any>()
+    expect(Spread).type.toBeAssignableTo<Decider.Any>()
+
+    expect<Decider.State<typeof OrderDecider>>().type.toBe<OrderState>()
+    expect<Decider.Command<typeof OrderDecider>>().type.toBe<OrderCommand>()
+    expect<Decider.State<typeof NoInitial>>().type.toBe<OtherState>()
+    expect<Decider.Command<typeof NoInitial>>().type.toBe<OtherCommand>()
+    expect<Decider.State<typeof Spread>>().type.toBe<OrderState>()
+    expect<Decider.Command<typeof Spread>>().type.toBe<OrderCommand>()
+
+    type NotADecider = {
+      readonly decide: typeof OrderDecider.decide
+      readonly evolve: typeof OrderDecider.evolve
+    }
+    // @ts-expect-error Property '[TypeId]' is missing
+    expect<Decider.State<NotADecider>>().type.toBe<OrderState>()
+    // @ts-expect-error Property '[TypeId]' is missing
+    expect<Decider.Command<NotADecider>>().type.toBe<OrderCommand>()
+    expect<NotADecider>().type.not.toBeAssignableTo<Decider.Any>()
+
+    expect(
+      runAny(OrderDecider, OrderDecider.initialState, OrderCommand.OpenOrder({ orderId: 'o1' })),
+    ).type.toBe<OrderState>()
+
+    // @ts-expect-error Argument of type '{ readonly _tag: "Ping"; }' is not assignable
+    runAny(OrderDecider, OrderDecider.initialState, OtherCommand.Ping())
   })
 })

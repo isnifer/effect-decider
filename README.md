@@ -116,7 +116,7 @@ const { locked, denied, unlocked } = Effect.runSync(
 // unlocked: { _tag: 'Open' }
 ```
 
-`decide` narrows its error and event types to the `(state, command)` pair you pass in. Use `Decider.Error` (and `Decider.Event` for emitted events) to read those types from the decider: `Unlock` can fail with `WrongPin` in `Locked`, and `never` in `Open`.
+`decide` narrows its error and event types to the `(state, command)` pair you pass in. Use `Decider.Error` (and `Decider.Event` for emitted events) to read those types from the decider: `Unlock` can fail with `WrongPin` in `Locked`, and `never` in `Open`. Use `Decider.State` and `Decider.Command` to read the full state and command unions of a decider.
 
 ```ts
 // WrongPin
@@ -124,6 +124,9 @@ type LockedUnlockError = Decider.Error<typeof Door, 'Locked', 'Unlock'>
 
 // never
 type OpenUnlockError = Decider.Error<typeof Door, 'Open', 'Unlock'>
+
+type State = Decider.State<typeof Door>
+type Command = Decider.Command<typeof Door>
 ```
 
 ## How `_: Decider.ignore` works

@@ -152,11 +152,67 @@ type DecideEvent<D, StateTag, CommandTag> =
 
 const TypeId = '~effect-decider/Decider'
 
-type DeciderShape = {
+/**
+ * Structural supertype satisfied by every {@link Decider} returned by
+ * {@link make} (with or without `initialState` or `isTerminal`, and after
+ * object spread).
+ *
+ * **When to use**
+ *
+ * Use as a type parameter constraint in generic helpers that accept any
+ * decider (`<T extends Decider.Any>`) together with {@link State},
+ * {@link Command}, {@link Error}, and {@link Event}.
+ *
+ * @see {@link State} – extracts the full state union of a decider
+ * @see {@link Command} – extracts the full command union of a decider
+ * @see {@link Error} – extracts the error union of a `(state, command)` pair
+ * @see {@link Event} – extracts the emitted event union of a `(state, command)` pair
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface Any {
   readonly [TypeId]: { readonly decide: object }
   readonly decide: (command: never, state: never) => unknown
   readonly evolve: (state: never, event: never) => Tagged
 }
+
+/**
+ * Extracts the full state union of a {@link Decider} (`typeof MyDecider`).
+ *
+ * **When to use**
+ *
+ * Use in generic helpers constrained by {@link Any} or to read a decider's
+ * state union without re-importing the domain type.
+ *
+ * **Details**
+ *
+ * Always resolves to the full state union `S`, even when the decider has a
+ * narrowed `initialState`.
+ *
+ * @see {@link Any}
+ * @see {@link Command} – extracts the full command union of a decider
+ *
+ * @category utility types
+ * @since 0.3.0
+ */
+export type State<T extends Any> = Parameters<T['evolve']>[0]
+
+/**
+ * Extracts the full command union of a {@link Decider} (`typeof MyDecider`).
+ *
+ * **When to use**
+ *
+ * Use in generic helpers constrained by {@link Any} or to read a decider's
+ * command union without re-importing the domain type.
+ *
+ * @see {@link Any}
+ * @see {@link State} – extracts the full state union of a decider
+ *
+ * @category utility types
+ * @since 0.3.0
+ */
+export type Command<T extends Any> = Parameters<T['decide']>[0]
 
 /**
  * Extracts the domain error union that `decide(command, state)` can fail with
@@ -179,11 +235,9 @@ type DeciderShape = {
  * @since 0.1.0
  */
 export type Error<
-  T extends DeciderShape,
-  StateTag extends Types.Tags<Parameters<T['evolve']>[0]> = Types.Tags<Parameters<T['evolve']>[0]>,
-  CommandTag extends Types.Tags<Parameters<T['decide']>[0]> = Types.Tags<
-    Parameters<T['decide']>[0]
-  >,
+  T extends Any,
+  StateTag extends Types.Tags<State<T>> = Types.Tags<State<T>>,
+  CommandTag extends Types.Tags<Command<T>> = Types.Tags<Command<T>>,
 > = DecideError<T[typeof TypeId]['decide'], StateTag, CommandTag>
 
 /**
@@ -197,9 +251,10 @@ export type Error<
  *
  * **Details**
  *
- * Ignored pairs and handlers that always fail resolve to `never`. When
- * `StateTag` or `CommandTag` is omitted, it defaults to the union of all state
- * or command tags of `T`.
+ * This is the union of events `decide` can actually emit, which may be fewer
+ * than the decider's full event union. Ignored pairs and handlers that always
+ * fail resolve to `never`. When `StateTag` or `CommandTag` is omitted, it
+ * defaults to the union of all state or command tags of `T`.
  *
  * @see {@link Error} – extracts the domain error union for a pair
  * @see {@link Decider}
@@ -208,11 +263,9 @@ export type Error<
  * @since 0.1.0
  */
 export type Event<
-  T extends DeciderShape,
-  StateTag extends Types.Tags<Parameters<T['evolve']>[0]> = Types.Tags<Parameters<T['evolve']>[0]>,
-  CommandTag extends Types.Tags<Parameters<T['decide']>[0]> = Types.Tags<
-    Parameters<T['decide']>[0]
-  >,
+  T extends Any,
+  StateTag extends Types.Tags<State<T>> = Types.Tags<State<T>>,
+  CommandTag extends Types.Tags<Command<T>> = Types.Tags<Command<T>>,
 > = DecideEvent<T[typeof TypeId]['decide'], StateTag, CommandTag>
 
 /**
