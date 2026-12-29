@@ -13,6 +13,7 @@ if (!Fs.existsSync(distIndex)) {
 
 const pkg = JSON.parse(Fs.readFileSync(Path.join(root, 'package.json'), 'utf8'))
 const effectVersion = pkg.devDependencies.effect
+const minTypescriptVersion = '5.7.3'
 const publintBin = Path.join(root, 'node_modules', '.bin', 'publint')
 const tscBin = Path.join(root, 'node_modules', '.bin', 'tsc')
 
@@ -56,6 +57,7 @@ try {
       '--prefer-offline',
       tarballPath,
       `effect@${effectVersion}`,
+      `typescript@${minTypescriptVersion}`,
     ],
     {
       cwd: consumerDir,
@@ -157,6 +159,21 @@ const Door = Decider.make<State, Command, Event>()({
 export const openEffect = Door.decide(Command.Open({ by: 'alice' }), Door.initialState)
 export type OpenError = Decider.Error<typeof Door, 'Open', 'Open'>
 export type OpenEvent = DirectDecider.Event<typeof Door, 'Closed', 'Open'>
+
+Decider.make<State, Command, Event>()({
+  initialState: State.Closed(),
+  decide: {
+    // @ts-expect-error missing Close without _: Decider.ignore
+    Closed: {
+      Open: ({ by }) => Effect.succeed([Event.Opened({ by })]),
+    },
+    Open: { _: Decider.ignore },
+  },
+  evolve: {
+    Closed: { _: Decider.ignore },
+    Open: { _: Decider.ignore },
+  },
+})
 `
   Fs.writeFileSync(Path.join(consumerDir, 'consumer.ts'), consumerTs)
 
@@ -191,14 +208,24 @@ export type OpenEvent = DirectDecider.Event<typeof Door, 'Closed', 'Open'>
     },
   ]
 
+  const minTscBin = Path.join(consumerDir, 'node_modules', '.bin', 'tsc')
+  const compilers = [
+    { label: `TS ${pkg.devDependencies.typescript}`, bin: tscBin },
+    { label: `TS ${minTypescriptVersion}`, bin: minTscBin },
+  ]
+
   for (const config of configs) {
     const configPath = Path.join(consumerDir, `tsconfig.${config.name}.json`)
     Fs.writeFileSync(
       configPath,
       JSON.stringify({ compilerOptions: config.compilerOptions, files: ['consumer.ts'] }, null, 2),
     )
-    execFileSync(tscBin, ['-p', configPath], { cwd: consumerDir, stdio: 'inherit' })
-    console.info(`Consumer typecheck (${config.name}, skipLibCheck: false) passed.`)
+    for (const compiler of compilers) {
+      execFileSync(compiler.bin, ['-p', configPath], { cwd: consumerDir, stdio: 'inherit' })
+      console.info(
+        `Consumer typecheck (${compiler.label}, ${config.name}, skipLibCheck: false) passed.`,
+      )
+    }
   }
 } finally {
   Fs.rmSync(tempDir, { recursive: true, force: true })

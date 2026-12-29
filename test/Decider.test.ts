@@ -211,6 +211,33 @@ describe('Decider.make', () => {
     }),
   )
 
+  it.effect('treats unknown tags at runtime as no-ops even in rows without Decider.ignore', () =>
+    Effect.gen(function* () {
+      const open = OrderState.Open({ orderId: 'o1', items: [], discount: 0 })
+      const unknownCommand: OrderCommand = JSON.parse('{"_tag":"UnknownCommand"}')
+      const unknownEvent: OrderEvent = JSON.parse('{"_tag":"UnknownEvent"}')
+
+      const events = yield* OrderDecider.decide(unknownCommand, open)
+      expect(events).toStrictEqual([])
+
+      type StrictState = Data.TaggedEnum<{ Active: { readonly name: string } }>
+      const StrictState = Data.taggedEnum<StrictState>()
+      type StrictCommand = Data.TaggedEnum<{ Rename: { readonly name: string } }>
+      type StrictEvent = Data.TaggedEnum<{ Renamed: { readonly name: string } }>
+
+      const StrictDecider = Decider.make<StrictState, StrictCommand, StrictEvent>()({
+        decide: { Active: { Rename: () => Effect.succeed([]) } },
+        evolve: { Active: { Renamed: ({ name }) => StrictState.Active({ name }) } },
+      })
+
+      const active = StrictState.Active({ name: 'a' })
+      const unknownStrictEvent: StrictEvent = JSON.parse('{"_tag":"UnknownEvent"}')
+
+      expect(StrictDecider.evolve(active, unknownStrictEvent)).toBe(active)
+      expect(OrderDecider.evolve(open, unknownEvent)).toBe(open)
+    }),
+  )
+
   it.effect('omits initialState at runtime when not provided', () =>
     Effect.gen(function* () {
       type LabelState = Data.TaggedEnum<{

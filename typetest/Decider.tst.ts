@@ -1,3 +1,4 @@
+import * as Context from 'effect/Context'
 import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 import type * as Types from 'effect/Types'
@@ -312,6 +313,32 @@ describe('Decider', () => {
           toString: () => 'x',
           _: Decider.ignore,
         },
+      },
+    })
+  })
+
+  it('rejects handlers whose Effect requires a service', () => {
+    class PricingService extends Context.Service<
+      PricingService,
+      { readonly maxDiscount: number }
+    >()('PricingService') {}
+
+    Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      initialState: OrderState.Empty(),
+      evolve: emptyEvolve,
+      decide: {
+        Empty: {
+          // @ts-expect-error Type 'PricingService' is not assignable to type 'never'
+          // @effect-diagnostics-next-line missingEffectContext:off
+          OpenOrder: ({ orderId }) =>
+            Effect.gen(function* () {
+              yield* PricingService
+              return [OrderEvent.OrderOpened({ orderId })]
+            }),
+          _: Decider.ignore,
+        },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
       },
     })
   })
