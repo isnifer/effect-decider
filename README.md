@@ -132,10 +132,11 @@ Every state must appear in both `decide` and `evolve`. Within a state row, every
 - **No unknown keys:** misspelled command or event tags fail to compile, including next to `_: Decider.ignore`.
 - **Narrowed handlers:** each handler receives the exact command or event variant and state variant for its cell.
 - **Per-pair `decide` typing:** `decide(command, state)` returns only the emitted events and errors of that `(state, command)` pair, widening across unions and narrowing ignored pairs to `never`.
-- **Survives object spread:** `Decider.Error` and `Decider.Event` read from `handlers`, so they still work after `{ ...decider, isTerminal }`.
+- **Survives object spread:** `Decider.Error` and `Decider.Event` read from `handlers`, so they still work after `{ ...decider, name }`.
 - **Valid emitted events:** returning an event outside `Event` fails to compile.
 - **Pure handlers (`R = never`):** `decide` handlers cannot require Effect services, so load data first and pass it in the command.
 - **Optional `initialState`:** when provided, `initialState` keeps its narrow variant type; when omitted, the decider has no `initialState` property and passing `undefined` fails to compile.
+- **Optional `isTerminal`:** when provided, `isTerminal` keeps its exact function type (preserving type guards) and requires handling all states; when omitted, the decider has no `isTerminal` property and passing `undefined` fails to compile.
 - **Lazy `decide`:** `decide` wraps dispatch in `Effect.suspend`, so synchronous throws become Effect defects instead of throwing at the call site.
 
 ## What TypeScript cannot check

@@ -409,4 +409,130 @@ describe('Decider', () => {
       evolve: { Active: { _: Decider.ignore }, Removed: { _: Decider.ignore } },
     })
   })
+
+  it('supports optional isTerminal across all combinations and preserves type guards', () => {
+    // @ts-expect-error Property 'isTerminal' does not exist
+    ;(() => OrderDecider.isTerminal)()
+
+    const isClosed = OrderState.$is('Closed')
+
+    const WithBoth = Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      initialState: OrderState.Empty(),
+      isTerminal: isClosed,
+      decide: {
+        Empty: {
+          ApplyDiscount: ({ orderId }) => Effect.fail(new OrderNotOpen({ orderId })),
+          _: Decider.ignore,
+        },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+      evolve: emptyEvolve,
+    })
+
+    expect(WithBoth.initialState).type.toBe<Types.ExtractTag<OrderState, 'Empty'>>()
+    expect(WithBoth.isTerminal).type.toBe<typeof isClosed>()
+    expect<Decider.Error<typeof WithBoth, 'Empty', 'ApplyDiscount'>>().type.toBe<OrderNotOpen>()
+
+    if (WithBoth.isTerminal(anyState)) {
+      expect(anyState).type.toBe<Types.ExtractTag<OrderState, 'Closed'>>()
+    }
+
+    const WithTerminalOnly = Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      isTerminal: state => {
+        expect(state).type.toBe<OrderState>()
+        return state._tag === 'Closed'
+      },
+      decide: {
+        Empty: {
+          ApplyDiscount: ({ orderId }) => Effect.fail(new OrderNotOpen({ orderId })),
+          _: Decider.ignore,
+        },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+      evolve: emptyEvolve,
+    })
+
+    // @ts-expect-error Property 'initialState' does not exist
+    ;(() => WithTerminalOnly.initialState)()
+    expect(WithTerminalOnly.isTerminal).type.toBe<
+      (state: OrderState) => state is Types.ExtractTag<OrderState, 'Closed'>
+    >()
+    expect<
+      Decider.Error<typeof WithTerminalOnly, 'Empty', 'ApplyDiscount'>
+    >().type.toBe<OrderNotOpen>()
+
+    Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      // @ts-expect-error No overload matches this call
+      isTerminal: undefined,
+      decide: {
+        Empty: { _: Decider.ignore },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+      evolve: emptyEvolve,
+    })
+
+    const onlyClosed = (state: Types.ExtractTag<OrderState, 'Closed'>) => state._tag === 'Closed'
+
+    Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      // @ts-expect-error No overload matches this call
+      isTerminal: onlyClosed,
+      decide: {
+        Empty: { _: Decider.ignore },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+      evolve: emptyEvolve,
+    })
+
+    const isPlainTerminal = (state: OrderState): boolean => state._tag === 'Closed'
+
+    const PlainWithInitial = Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      initialState: OrderState.Empty(),
+      isTerminal: isPlainTerminal,
+      decide: {
+        Empty: { _: Decider.ignore },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+      evolve: emptyEvolve,
+    })
+    expect(PlainWithInitial.isTerminal).type.toBe<(state: OrderState) => boolean>()
+
+    const PlainWithoutInitial = Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      isTerminal: isPlainTerminal,
+      decide: {
+        Empty: { _: Decider.ignore },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+      evolve: emptyEvolve,
+    })
+    expect(PlainWithoutInitial.isTerminal).type.toBe<(state: OrderState) => boolean>()
+
+    const InlineNonGuardWithInitial = Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      initialState: OrderState.Empty(),
+      isTerminal: state => state._tag === 'Open' && state.items.length > 0,
+      decide: {
+        Empty: { _: Decider.ignore },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+      evolve: emptyEvolve,
+    })
+    expect(InlineNonGuardWithInitial.isTerminal).type.toBe<(state: OrderState) => boolean>()
+
+    const InlineNonGuardWithoutInitial = Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      isTerminal: state => state._tag === 'Open' && state.items.length > 0,
+      decide: {
+        Empty: { _: Decider.ignore },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+      evolve: emptyEvolve,
+    })
+    expect(InlineNonGuardWithoutInitial.isTerminal).type.toBe<(state: OrderState) => boolean>()
+  })
 })

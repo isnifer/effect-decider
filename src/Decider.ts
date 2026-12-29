@@ -3,10 +3,11 @@
  *
  * A `Decider` separates deciding which domain events a command produces
  * (`decide`) from folding each event into the next state (`evolve`),
- * optionally starting from an `initialState`. Handlers are written in
- * two-level tables keyed by state tag and then by command or event tag so
- * TypeScript narrows every handler automatically and types
- * `decide(command, state)` with only the errors and events of that pair.
+ * optionally starting from an `initialState` and marking terminal states with
+ * `isTerminal`. Handlers are written in two-level tables keyed by state tag
+ * and then by command or event tag so TypeScript narrows every handler
+ * automatically and types `decide(command, state)` with only the errors and
+ * events of that pair.
  *
  * @since 0.1.0
  */
@@ -347,14 +348,16 @@ const lookup = <I extends Tagged, S extends Tagged, O>(
 
 /**
  * Creates a typed {@link Decider} from state-keyed `decide` and `evolve`
- * tables and an optional `initialState`.
+ * tables, with optional `initialState` and `isTerminal`.
  *
  * **When to use**
  *
  * Use to define an aggregate or state machine whose commands and events are
  * tagged unions, keeping per-pair error and event inference without manual
  * overloads or handler parameter annotations. Omit `initialState` when the
- * aggregate is created externally and has no empty starting state.
+ * aggregate is created externally and has no empty starting state, and pass
+ * `isTerminal` when the aggregate has terminal states (it does not alter
+ * `decide` or `evolve`).
  *
  * **Details**
  *
@@ -366,13 +369,16 @@ const lookup = <I extends Tagged, S extends Tagged, O>(
  * - When `initialState` is provided, the returned object includes
  *   `initialState` with its narrow variant type; when omitted, the returned
  *   object has no `initialState` property at runtime or in its type.
+ * - When `isTerminal` is provided, the returned object includes `isTerminal`
+ *   with its exact function type (preserving type guards); when omitted, the
+ *   returned object has no `isTerminal` property at runtime or in its type.
  * - Runtime dispatch checks `Object.hasOwn` so absent tags never reach
  *   `Object.prototype`.
  *
  * **Gotchas**
  *
- * - Passing `initialState: undefined` is a compile error; omit the field
- *   instead.
+ * - Passing `initialState: undefined` or `isTerminal: undefined` is a compile
+ *   error; omit the field instead.
  * - A command or event tag that collides with an `Object.prototype` property
  *   (such as `toString` or `constructor`) may fail to compile when omitted
  *   next to `_: ignore`.
@@ -438,6 +444,19 @@ export const make = <S extends Tagged, C extends Tagged, E extends Tagged>() => 
   function build<
     const D extends DecideTable<S, C, E>,
     const V extends EvolveTable<S, E>,
+    T extends (state: S) => boolean,
+    I extends S = never,
+  >(definition: {
+    readonly initialState?: I
+    readonly isTerminal: T
+    readonly decide: D & NoExtraKeys<D, Types.Tags<S>, Types.Tags<C>>
+    readonly evolve: V & NoExtraKeys<V, Types.Tags<S>, Types.Tags<E>>
+  }): ([I] extends [never] ? Decider<S, C, E, D> : InitializedDecider<S, C, E, D, I>) & {
+    readonly isTerminal: T
+  }
+  function build<
+    const D extends DecideTable<S, C, E>,
+    const V extends EvolveTable<S, E>,
     I extends S = never,
   >(definition: {
     readonly initialState?: I
@@ -448,11 +467,13 @@ export const make = <S extends Tagged, C extends Tagged, E extends Tagged>() => 
     const D extends DecideTable<S, C, E>,
     const V extends EvolveTable<S, E>,
     I extends S = never,
+    T extends (state: S) => boolean = never,
   >(definition: {
     readonly initialState?: I
+    readonly isTerminal?: T
     readonly decide: D & NoExtraKeys<D, Types.Tags<S>, Types.Tags<C>>
     readonly evolve: V & NoExtraKeys<V, Types.Tags<S>, Types.Tags<E>>
-  }): Decider<S, C, E, D> & { readonly initialState?: I } {
+  }): Decider<S, C, E, D> & { readonly initialState?: I; readonly isTerminal?: T } {
     const base: Decider<S, C, E, D> = {
       handlers: definition.decide,
       decide: <K extends C, SS extends S>(command: K, state: SS) =>
@@ -475,9 +496,11 @@ export const make = <S extends Tagged, C extends Tagged, E extends Tagged>() => 
         lookup<E, S, S>(definition.evolve, event, state)?.(event, state) ?? state,
     }
 
-    return definition.initialState === undefined
-      ? base
-      : { initialState: definition.initialState, ...base }
+    return {
+      ...(definition.initialState !== undefined ? { initialState: definition.initialState } : {}),
+      ...(definition.isTerminal !== undefined ? { isTerminal: definition.isTerminal } : {}),
+      ...base,
+    }
   }
 
   return build

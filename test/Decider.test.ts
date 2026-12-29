@@ -286,4 +286,65 @@ describe('Decider.make', () => {
       )
     }),
   )
+
+  it.effect('supports isTerminal alongside initialState without changing decide or evolve', () =>
+    Effect.gen(function* () {
+      const WithBoth = Decider.make<OrderState, OrderCommand, OrderEvent>()({
+        initialState: OrderState.Empty(),
+        isTerminal: OrderState.$is('Closed'),
+        decide: {
+          Empty: { _: Decider.ignore },
+          Open: { _: Decider.ignore },
+          Closed: {
+            OpenOrder: ({ orderId }) => Effect.succeed([OrderEvent.OrderOpened({ orderId })]),
+            _: Decider.ignore,
+          },
+        },
+        evolve: {
+          Empty: { _: Decider.ignore },
+          Open: { _: Decider.ignore },
+          Closed: {
+            OrderOpened: ({ orderId }) => OrderState.Open({ orderId, items: [], discount: 0 }),
+            _: Decider.ignore,
+          },
+        },
+      })
+
+      expect('isTerminal' in WithBoth).toBe(true)
+      expect(WithBoth.isTerminal(OrderState.Empty())).toBe(false)
+      expect(WithBoth.isTerminal(OrderState.Closed())).toBe(true)
+
+      const events = yield* WithBoth.decide(
+        OrderCommand.OpenOrder({ orderId: 'o1' }),
+        OrderState.Closed(),
+      )
+      expect(events).toStrictEqual([OrderEvent.OrderOpened({ orderId: 'o1' })])
+      expect(events.reduce(WithBoth.evolve, OrderState.Closed())).toStrictEqual(
+        OrderState.Open({ orderId: 'o1', items: [], discount: 0 }),
+      )
+    }),
+  )
+
+  it('supports isTerminal without initialState and omits it when not provided', () => {
+    expect('isTerminal' in OrderDecider).toBe(false)
+
+    const WithTerminalOnly = Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      isTerminal: state => state._tag === 'Closed',
+      decide: {
+        Empty: { _: Decider.ignore },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+      evolve: {
+        Empty: { _: Decider.ignore },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+    })
+
+    expect('initialState' in WithTerminalOnly).toBe(false)
+    expect('isTerminal' in WithTerminalOnly).toBe(true)
+    expect(WithTerminalOnly.isTerminal(OrderState.Empty())).toBe(false)
+    expect(WithTerminalOnly.isTerminal(OrderState.Closed())).toBe(true)
+  })
 })

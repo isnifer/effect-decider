@@ -134,6 +134,7 @@ const Event = Data.taggedEnum<Event>()
 
 const Door = Decider.make<State, Command, Event>()({
   initialState: State.Closed(),
+  isTerminal: state => state._tag === 'Open' && state.by === 'admin',
   decide: {
     Closed: {
       Open: ({ by }) => Effect.succeed([Event.Opened({ by })]),
@@ -157,6 +158,7 @@ const Door = Decider.make<State, Command, Event>()({
 })
 
 export const openEffect = Door.decide(Command.Open({ by: 'alice' }), Door.initialState)
+export const isDoorTerminal: boolean = Door.isTerminal(Door.initialState)
 export type OpenError = Decider.Error<typeof Door, 'Open', 'Open'>
 export type OpenEvent = DirectDecider.Event<typeof Door, 'Closed', 'Open'>
 
