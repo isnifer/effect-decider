@@ -41,8 +41,7 @@
     "./package.json": "./package.json"
   },
   "publishConfig": {
-    "access": "public",
-    "provenance": true
+    "access": "public"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
@@ -55,7 +54,8 @@
     "lint:effect": "effect-tsgo diagnostics --project tsconfig.json --format pretty",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "verify": "npm run format:check && npm run lint && npm run lint:effect && npm run check && npm run test && npm run test-types && npm run test:readme && npm run build && npm run test:package"
+    "verify": "npm run format:check && npm run lint && npm run lint:effect && npm run check && npm run test && npm run test-types && npm run test:readme && npm run build && npm run test:package",
+    "prepublishOnly": "npm run verify"
   },
   "devDependencies": {
     "@effect/tsgo": "0.80.0",

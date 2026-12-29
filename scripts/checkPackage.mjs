@@ -18,13 +18,15 @@ const tscBin = Path.join(root, 'node_modules', '.bin', 'tsc')
 
 execFileSync(publintBin, ['--strict'], { cwd: root, stdio: 'inherit' })
 
+// `npm publish --dry-run` passes its dry-run setting to the npm commands below, which must really run.
 const tempDir = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'effect-decider-pkg-'))
 
 try {
-  const packOutput = execFileSync('npm', ['pack', '--pack-destination', tempDir, '--json'], {
-    cwd: root,
-    encoding: 'utf8',
-  })
+  const packOutput = execFileSync(
+    'npm',
+    ['pack', '--dry-run=false', '--pack-destination', tempDir, '--json'],
+    { cwd: root, encoding: 'utf8' },
+  )
   const packInfo = JSON.parse(packOutput)
   const tarballPath = Path.join(tempDir, packInfo[0].filename)
 
@@ -48,6 +50,7 @@ try {
     'npm',
     [
       'install',
+      '--dry-run=false',
       '--no-audit',
       '--no-fund',
       '--prefer-offline',

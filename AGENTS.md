@@ -23,3 +23,7 @@ Single-package TypeScript library providing typed `decide` / `evolve` tables for
 - Pin `devDependencies` to exact versions in `package.json`. Never install with `--force` or `--legacy-peer-deps`.
 - Keep runtime behavior covered in `test/` (`@effect/vitest`) and type-level guarantees covered in `typetest/` (`tstyche`).
 - Run `npm run verify` before committing.
+
+## Release
+
+Releases are published by hand: raise `version`, commit, run `npm publish` (it runs `npm run verify` first through `prepublishOnly`), then tag the commit `v<version>` and push the tag.
