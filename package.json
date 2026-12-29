@@ -1,6 +1,6 @@
 {
   "name": "effect-decider",
-  "version": "0.4.0",
+  "version": "1.0.0",
   "description": "Typed decide/evolve state-transition tables for Effect",
   "keywords": [
     "cqrs",
