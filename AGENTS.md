@@ -26,4 +26,4 @@ Single-package TypeScript library providing typed `decide` / `evolve` tables for
 
 ## Release
 
-Releases are published by hand: raise `version`, commit, run `npm publish` (it runs `npm run verify` first through `prepublishOnly`), then tag the commit `v<version>` and push the tag.
+Releases are published by hand: raise `version`, commit, run `npm publish` (it runs `npm run verify` first through `prepublishOnly`), tag the commit `v<version>` and push the tag, then create a GitHub Release with short notes covering what is new and what breaks.

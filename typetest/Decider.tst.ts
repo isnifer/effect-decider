@@ -17,7 +17,7 @@ type OrderCommand = Data.TaggedEnum<{
   OpenOrder: { readonly orderId: string }
   AddItem: { readonly sku: string }
   ApplyDiscount: { readonly orderId: string; readonly percent: number }
-  CloseOrder: Record<never, never>
+  CloseOrder: {}
 }>
 const OrderCommand = Data.taggedEnum<OrderCommand>()
 
@@ -30,13 +30,13 @@ type OrderEvent = Data.TaggedEnum<{
 const OrderEvent = Data.taggedEnum<OrderEvent>()
 
 type OrderState = Data.TaggedEnum<{
-  Empty: Record<never, never>
+  Empty: {}
   Open: {
     readonly orderId: string
     readonly items: ReadonlyArray<string>
     readonly discount: number
   }
-  Closed: Record<never, never>
+  Closed: {}
 }>
 const OrderState = Data.taggedEnum<OrderState>()
 
@@ -83,6 +83,13 @@ declare const anyCommand: OrderCommand
 declare const emptyState: Types.ExtractTag<OrderState, 'Empty'>
 declare const openState: Types.ExtractTag<OrderState, 'Open'>
 declare const closedState: Types.ExtractTag<OrderState, 'Closed'>
+declare const inspectDecider: <
+  S extends Decider.Tagged,
+  C extends Decider.Tagged,
+  E extends Decider.Tagged,
+>(
+  decider: Decider.Decider<S, C, E>,
+) => { readonly s: S; readonly c: C; readonly e: E }
 
 const emptyEvolve = {
   Empty: { _: Decider.ignore },
@@ -180,13 +187,16 @@ describe('Decider', () => {
       Types.ExtractTag<OrderEvent, 'OrderOpened'>
     >()
 
+    // @ts-expect-error Property 'handlers' does not exist
+    ;(() => OrderDecider.handlers)()
+
     type WithoutHandlers = {
       readonly decide: typeof OrderDecider.decide
       readonly evolve: typeof OrderDecider.evolve
     }
-    // @ts-expect-error Property 'handlers' is missing
+    // @ts-expect-error Property '[TypeId]' is missing
     expect<Decider.Error<WithoutHandlers>>().type.toBe<never>()
-    // @ts-expect-error Property 'handlers' is missing
+    // @ts-expect-error Property '[TypeId]' is missing
     expect<Decider.Event<WithoutHandlers>>().type.toBe<never>()
   })
 
@@ -299,10 +309,10 @@ describe('Decider', () => {
       },
     })
 
-    type ProtoState = Data.TaggedEnum<{ A: Record<never, never> }>
+    type ProtoState = Data.TaggedEnum<{ A: {} }>
     const ProtoState = Data.taggedEnum<ProtoState>()
-    type ProtoCommand = Data.TaggedEnum<{ toString: Record<never, never> }>
-    type ProtoEvent = Data.TaggedEnum<{ Done: Record<never, never> }>
+    type ProtoCommand = Data.TaggedEnum<{ toString: {} }>
+    type ProtoEvent = Data.TaggedEnum<{ Done: {} }>
 
     Decider.make<ProtoState, ProtoCommand, ProtoEvent>()({
       initialState: ProtoState.A(),
@@ -348,19 +358,19 @@ describe('Decider', () => {
 
     type LabelState = Data.TaggedEnum<{
       Active: { readonly name: string }
-      Removed: Record<never, never>
+      Removed: {}
     }>
     const LabelState = Data.taggedEnum<LabelState>()
 
     type LabelCommand = Data.TaggedEnum<{
       Rename: { readonly name: string }
-      Remove: Record<never, never>
+      Remove: {}
     }>
     const LabelCommand = Data.taggedEnum<LabelCommand>()
 
     type LabelEvent = Data.TaggedEnum<{
       Renamed: { readonly name: string }
-      Removed: Record<never, never>
+      Removed: {}
     }>
     const LabelEvent = Data.taggedEnum<LabelEvent>()
 
@@ -463,8 +473,8 @@ describe('Decider', () => {
       Decider.Error<typeof WithTerminalOnly, 'Empty', 'ApplyDiscount'>
     >().type.toBe<OrderNotOpen>()
 
+    // @ts-expect-error Types of property 'isTerminal' are incompatible
     Decider.make<OrderState, OrderCommand, OrderEvent>()({
-      // @ts-expect-error No overload matches this call
       isTerminal: undefined,
       decide: {
         Empty: { _: Decider.ignore },
@@ -477,8 +487,19 @@ describe('Decider', () => {
     const onlyClosed = (state: Types.ExtractTag<OrderState, 'Closed'>) => state._tag === 'Closed'
 
     Decider.make<OrderState, OrderCommand, OrderEvent>()({
-      // @ts-expect-error No overload matches this call
+      // @ts-expect-error Types of parameters 'state' and 'state' are incompatible
       isTerminal: onlyClosed,
+      decide: {
+        Empty: { _: Decider.ignore },
+        Open: { _: Decider.ignore },
+        Closed: { _: Decider.ignore },
+      },
+      evolve: emptyEvolve,
+    })
+
+    Decider.make<OrderState, OrderCommand, OrderEvent>()({
+      // @ts-expect-error Type 'string' is not assignable to type 'boolean'
+      isTerminal: state => state._tag,
       decide: {
         Empty: { _: Decider.ignore },
         Open: { _: Decider.ignore },
@@ -534,5 +555,23 @@ describe('Decider', () => {
       evolve: emptyEvolve,
     })
     expect(InlineNonGuardWithoutInitial.isTerminal).type.toBe<(state: OrderState) => boolean>()
+  })
+
+  it('defaults Decider D parameter so concrete deciders are assignable and infer S, C, E', () => {
+    const asDecider: Decider.Decider<OrderState, OrderCommand, OrderEvent> = OrderDecider
+    const asInitialized: Decider.InitializedDecider<OrderState, OrderCommand, OrderEvent> =
+      OrderDecider
+
+    expect(asDecider).type.toBeAssignableTo<Decider.Decider<OrderState, OrderCommand, OrderEvent>>()
+    expect(asInitialized).type.toBeAssignableTo<
+      Decider.Decider<OrderState, OrderCommand, OrderEvent>
+    >()
+
+    const inferred = inspectDecider(OrderDecider)
+    expect(inferred).type.toBe<{
+      readonly s: OrderState
+      readonly c: OrderCommand
+      readonly e: OrderEvent
+    }>()
   })
 })

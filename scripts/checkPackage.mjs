@@ -1,7 +1,10 @@
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import * as Fs from 'node:fs'
 import * as Os from 'node:os'
 import * as Path from 'node:path'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
 
 const root = Path.resolve(import.meta.dirname, '..')
 const distIndex = Path.join(root, 'dist', 'index.js')
@@ -115,20 +118,20 @@ import * as DirectDecider from 'effect-decider/Decider'
 class AlreadyOpen extends Data.TaggedError('AlreadyOpen')<{ readonly by: string }> {}
 
 type State = Data.TaggedEnum<{
-  Closed: Record<never, never>
+  Closed: {}
   Open: { readonly by: string }
 }>
 const State = Data.taggedEnum<State>()
 
 type Command = Data.TaggedEnum<{
   Open: { readonly by: string }
-  Close: Record<never, never>
+  Close: {}
 }>
 const Command = Data.taggedEnum<Command>()
 
 type Event = Data.TaggedEnum<{
   Opened: { readonly by: string }
-  Closed: Record<never, never>
+  Closed: {}
 }>
 const Event = Data.taggedEnum<Event>()
 
@@ -195,6 +198,20 @@ Decider.make<State, Command, Event>()({
       },
     },
     {
+      name: 'nodenext-no-eopt',
+      compilerOptions: {
+        target: 'ES2022',
+        lib: ['ES2023', 'DOM', 'DOM.Iterable'],
+        module: 'NodeNext',
+        moduleResolution: 'NodeNext',
+        strict: true,
+        exactOptionalPropertyTypes: false,
+        noEmit: true,
+        skipLibCheck: false,
+        types: [],
+      },
+    },
+    {
       name: 'bundler',
       compilerOptions: {
         target: 'ES2022',
@@ -208,6 +225,20 @@ Decider.make<State, Command, Event>()({
         types: [],
       },
     },
+    {
+      name: 'bundler-no-eopt',
+      compilerOptions: {
+        target: 'ES2022',
+        lib: ['ES2023', 'DOM', 'DOM.Iterable'],
+        module: 'ESNext',
+        moduleResolution: 'bundler',
+        strict: true,
+        exactOptionalPropertyTypes: false,
+        noEmit: true,
+        skipLibCheck: false,
+        types: [],
+      },
+    },
   ]
 
   const minTscBin = Path.join(consumerDir, 'node_modules', '.bin', 'tsc')
@@ -216,18 +247,43 @@ Decider.make<State, Command, Event>()({
     { label: `TS ${minTypescriptVersion}`, bin: minTscBin },
   ]
 
-  for (const config of configs) {
+  const runs = configs.flatMap(config => {
     const configPath = Path.join(consumerDir, `tsconfig.${config.name}.json`)
     Fs.writeFileSync(
       configPath,
       JSON.stringify({ compilerOptions: config.compilerOptions, files: ['consumer.ts'] }, null, 2),
     )
-    for (const compiler of compilers) {
-      execFileSync(compiler.bin, ['-p', configPath], { cwd: consumerDir, stdio: 'inherit' })
+    return compilers.map(async compiler => {
+      try {
+        await execFileAsync(compiler.bin, ['-p', configPath], { cwd: consumerDir })
+      } catch (error) {
+        const stdout =
+          error instanceof Error && 'stdout' in error && typeof error.stdout === 'string'
+            ? error.stdout
+            : ''
+        const stderr =
+          error instanceof Error && 'stderr' in error && typeof error.stderr === 'string'
+            ? error.stderr
+            : ''
+        const output = [stdout, stderr].filter(Boolean).join('\n').trim()
+        throw new Error(
+          `Consumer typecheck (${compiler.label}, ${config.name}, skipLibCheck: false) failed.${output ? `\n${output}` : ''}`,
+          { cause: error },
+        )
+      }
       console.info(
         `Consumer typecheck (${compiler.label}, ${config.name}, skipLibCheck: false) passed.`,
       )
+    })
+  })
+
+  const results = await Promise.allSettled(runs)
+  const failures = results.filter(result => result.status === 'rejected')
+  if (failures.length > 0) {
+    for (const failure of failures) {
+      console.error(failure.reason instanceof Error ? failure.reason.message : failure.reason)
     }
+    process.exitCode = 1
   }
 } finally {
   Fs.rmSync(tempDir, { recursive: true, force: true })

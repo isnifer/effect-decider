@@ -270,7 +270,7 @@
         "assertionStyle": "never"
       }
     ],
-    "typescript/consistent-type-definitions": ["error", "type"],
+    "typescript/consistent-type-definitions": "off",
     "typescript/consistent-type-exports": "error",
     "typescript/consistent-type-imports": "error",
     "typescript/dot-notation": "off",
@@ -297,7 +297,8 @@
     "typescript/no-empty-object-type": [
       "error",
       {
-        "allowInterfaces": "with-single-extends"
+        "allowInterfaces": "with-single-extends",
+        "allowObjectTypes": "always"
       }
     ],
     "typescript/no-explicit-any": "error",

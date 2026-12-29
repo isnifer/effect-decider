@@ -17,7 +17,7 @@ type OrderCommand = Data.TaggedEnum<{
   OpenOrder: { readonly orderId: string }
   AddItem: { readonly sku: string }
   ApplyDiscount: { readonly orderId: string; readonly percent: number }
-  CloseOrder: Record<never, never>
+  CloseOrder: {}
 }>
 const OrderCommand = Data.taggedEnum<OrderCommand>()
 
@@ -30,13 +30,13 @@ type OrderEvent = Data.TaggedEnum<{
 const OrderEvent = Data.taggedEnum<OrderEvent>()
 
 type OrderState = Data.TaggedEnum<{
-  Empty: Record<never, never>
+  Empty: {}
   Open: {
     readonly orderId: string
     readonly items: ReadonlyArray<string>
     readonly discount: number
   }
-  Closed: Record<never, never>
+  Closed: {}
 }>
 const OrderState = Data.taggedEnum<OrderState>()
 
@@ -178,19 +178,19 @@ describe('Decider.make', () => {
   it.effect('does not reach Object.prototype for absent tags like toString or constructor', () =>
     Effect.gen(function* () {
       type ProtoState = Data.TaggedEnum<{
-        Idle: Record<never, never>
+        Idle: {}
       }>
       const ProtoState = Data.taggedEnum<ProtoState>()
 
       type ProtoCommand = Data.TaggedEnum<{
-        toString: Record<never, never>
-        constructor: Record<never, never>
+        toString: {}
+        constructor: {}
       }>
       const ProtoCommand = Data.taggedEnum<ProtoCommand>()
 
       type ProtoEvent = Data.TaggedEnum<{
-        toString: Record<never, never>
-        constructor: Record<never, never>
+        toString: {}
+        constructor: {}
       }>
       const ProtoEvent = Data.taggedEnum<ProtoEvent>()
 
@@ -238,23 +238,39 @@ describe('Decider.make', () => {
     }),
   )
 
+  it.effect('does not reach Object.prototype for state tags like constructor', () =>
+    Effect.gen(function* () {
+      const protoState: OrderState = JSON.parse('{"_tag":"constructor"}')
+      const keysCommand: OrderCommand = JSON.parse('{"_tag":"keys"}')
+      const keysEvent: OrderEvent = JSON.parse('{"_tag":"keys"}')
+
+      expect(OrderDecider.evolve(protoState, keysEvent)).toBe(protoState)
+      expect(yield* OrderDecider.decide(keysCommand, protoState)).toStrictEqual([])
+    }),
+  )
+
+  it('does not expose handlers at runtime', () => {
+    expect('handlers' in OrderDecider).toBe(false)
+    expect(Object.keys(OrderDecider)).not.toContain('handlers')
+  })
+
   it.effect('omits initialState at runtime when not provided', () =>
     Effect.gen(function* () {
       type LabelState = Data.TaggedEnum<{
         Active: { readonly name: string }
-        Removed: Record<never, never>
+        Removed: {}
       }>
       const LabelState = Data.taggedEnum<LabelState>()
 
       type LabelCommand = Data.TaggedEnum<{
         Rename: { readonly name: string }
-        Remove: Record<never, never>
+        Remove: {}
       }>
       const LabelCommand = Data.taggedEnum<LabelCommand>()
 
       type LabelEvent = Data.TaggedEnum<{
         Renamed: { readonly name: string }
-        Removed: Record<never, never>
+        Removed: {}
       }>
       const LabelEvent = Data.taggedEnum<LabelEvent>()
 

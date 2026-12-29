@@ -36,7 +36,7 @@ import type * as Types from 'effect/Types'
  * @category symbols
  * @since 0.1.0
  */
-export const ignore: unique symbol = Symbol('ignore')
+export const ignore: unique symbol = Symbol.for('effect-decider/ignore')
 
 /**
  * Type of the {@link ignore} row marker.
@@ -129,10 +129,12 @@ export type EvolveTable<S extends Tagged, E extends Tagged> = {
   }>
 }
 
-type Outcome<D, StateTag, CommandTag> = StateTag extends keyof D
-  ? CommandTag extends keyof D[StateTag]
-    ? D[StateTag][CommandTag] extends (...args: never) => infer R
-      ? R
+type Outcome<D, StateTag, CommandTag> = StateTag extends string
+  ? CommandTag extends string
+    ? D extends Readonly<Record<StateTag, infer StateRow>>
+      ? StateRow extends Readonly<Record<CommandTag, (...args: never) => infer R>>
+        ? R
+        : never
       : never
     : never
   : never
@@ -148,8 +150,10 @@ type DecideEvent<D, StateTag, CommandTag> =
       : never
     : never
 
+const TypeId = '~effect-decider/Decider'
+
 type DeciderShape = {
-  readonly handlers: object
+  readonly [TypeId]: { readonly decide: object }
   readonly decide: (command: never, state: never) => unknown
   readonly evolve: (state: never, event: never) => Tagged
 }
@@ -180,7 +184,7 @@ export type Error<
   CommandTag extends Types.Tags<Parameters<T['decide']>[0]> = Types.Tags<
     Parameters<T['decide']>[0]
   >,
-> = DecideError<T['handlers'], StateTag, CommandTag>
+> = DecideError<T[typeof TypeId]['decide'], StateTag, CommandTag>
 
 /**
  * Extracts the emitted event union that `decide(command, state)` can produce
@@ -209,7 +213,7 @@ export type Event<
   CommandTag extends Types.Tags<Parameters<T['decide']>[0]> = Types.Tags<
     Parameters<T['decide']>[0]
   >,
-> = DecideEvent<T['handlers'], StateTag, CommandTag>
+> = DecideEvent<T[typeof TypeId]['decide'], StateTag, CommandTag>
 
 /**
  * Represents a pure state-transition decider with a lazy `decide` function
@@ -228,7 +232,7 @@ export type Event<
  * import { Decider } from 'effect-decider'
  *
  * type State = Data.TaggedEnum<{
- *   Empty: Record<never, never>
+ *   Empty: {}
  *   Open: { readonly id: string }
  * }>
  * const State = Data.taggedEnum<State>()
@@ -259,17 +263,21 @@ export type Event<
  * @category models
  * @since 0.1.0
  */
-export type Decider<
+export interface Decider<
   S extends Tagged,
   C extends Tagged,
   E extends Tagged,
-  D extends DecideTable<S, C, E>,
-> = {
+  D extends DecideTable<S, C, E> = DecideTable<S, C, E>,
+> {
   /**
-   * State-by-command decide table kept on the decider so {@link Error} and
-   * {@link Event} continue to work after spreading it into a larger object.
+   * Internal type-level carrier for the `decide` table so {@link Error} and
+   * {@link Event} continue to work after spreading a decider into a larger
+   * object.
    */
-  readonly handlers: D
+  readonly [TypeId]: {
+    readonly decide: D
+    readonly _C?: Types.Contravariant<C>
+  }
 
   /**
    * Decides which events a command produces in the given state, or fails with
@@ -311,13 +319,13 @@ export type Decider<
  * @category models
  * @since 0.1.0
  */
-export type InitializedDecider<
+export interface InitializedDecider<
   S extends Tagged,
   C extends Tagged,
   E extends Tagged,
-  D extends DecideTable<S, C, E>,
+  D extends DecideTable<S, C, E> = DecideTable<S, C, E>,
   I extends S = S,
-> = Decider<S, C, E, D> & {
+> extends Decider<S, C, E, D> {
   /**
    * Starting state of the decider, keeping its narrow variant type.
    */
@@ -337,6 +345,9 @@ const lookup = <I extends Tagged, S extends Tagged, O>(
   // Safe: `DecideTable` and `EvolveTable` guarantee every own function at `[state._tag][input._tag]` matches `(input, state) => O`.
   // oxlint-disable-next-line typescript/consistent-type-assertions
   const rows = table as HandlerTable<I, S, O>
+  if (!Object.hasOwn(rows, state._tag)) {
+    return undefined
+  }
   const row = rows[state._tag]
   if (row === undefined || !Object.hasOwn(row, input._tag)) {
     return undefined
@@ -396,19 +407,19 @@ const lookup = <I extends Tagged, S extends Tagged, O>(
  *
  * type State = Data.TaggedEnum<{
  *   Open: { readonly count: number }
- *   Closed: Record<never, never>
+ *   Closed: {}
  * }>
  * const State = Data.taggedEnum<State>()
  *
  * type Command = Data.TaggedEnum<{
- *   Increment: Record<never, never>
- *   Close: Record<never, never>
+ *   Increment: {}
+ *   Close: {}
  * }>
  * const Command = Data.taggedEnum<Command>()
  *
  * type Event = Data.TaggedEnum<{
- *   Incremented: Record<never, never>
- *   Closed: Record<never, never>
+ *   Incremented: {}
+ *   Closed: {}
  * }>
  * const Event = Data.taggedEnum<Event>()
  *
@@ -440,29 +451,25 @@ const lookup = <I extends Tagged, S extends Tagged, O>(
  * @category constructors
  * @since 0.1.0
  */
+// Including `name` keeps `Predicate<S>` distinct from `(state: S) => boolean` so TypeScript still infers `T` for plain boolean functions in `T & Predicate<S>`.
+interface Predicate<S> {
+  (state: S): boolean
+  readonly name: string
+}
+
 export const make = <S extends Tagged, C extends Tagged, E extends Tagged>() => {
   function build<
     const D extends DecideTable<S, C, E>,
     const V extends EvolveTable<S, E>,
-    T extends (state: S) => boolean,
     I extends S = never,
+    T = unknown,
   >(definition: {
     readonly initialState?: I
-    readonly isTerminal: T
+    readonly isTerminal?: T & Predicate<S>
     readonly decide: D & NoExtraKeys<D, Types.Tags<S>, Types.Tags<C>>
     readonly evolve: V & NoExtraKeys<V, Types.Tags<S>, Types.Tags<E>>
-  }): ([I] extends [never] ? Decider<S, C, E, D> : InitializedDecider<S, C, E, D, I>) & {
-    readonly isTerminal: T
-  }
-  function build<
-    const D extends DecideTable<S, C, E>,
-    const V extends EvolveTable<S, E>,
-    I extends S = never,
-  >(definition: {
-    readonly initialState?: I
-    readonly decide: D & NoExtraKeys<D, Types.Tags<S>, Types.Tags<C>>
-    readonly evolve: V & NoExtraKeys<V, Types.Tags<S>, Types.Tags<E>>
-  }): [I] extends [never] ? Decider<S, C, E, D> : InitializedDecider<S, C, E, D, I>
+  }): ([I] extends [never] ? Decider<S, C, E, D> : InitializedDecider<S, C, E, D, I>)
+    & (unknown extends T ? unknown : { readonly isTerminal: T })
   function build<
     const D extends DecideTable<S, C, E>,
     const V extends EvolveTable<S, E>,
@@ -475,7 +482,7 @@ export const make = <S extends Tagged, C extends Tagged, E extends Tagged>() => 
     readonly evolve: V & NoExtraKeys<V, Types.Tags<S>, Types.Tags<E>>
   }): Decider<S, C, E, D> & { readonly initialState?: I; readonly isTerminal?: T } {
     const base: Decider<S, C, E, D> = {
-      handlers: definition.decide,
+      [TypeId]: { decide: definition.decide },
       decide: <K extends C, SS extends S>(command: K, state: SS) =>
         Effect.suspend(
           () =>
